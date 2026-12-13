@@ -55,14 +55,94 @@ const ANALYSIS_RESPONSE_SCHEMA = {
             type: Type.STRING,
             description: "Must be one of: high, medium, low, none (use none for confirmed items)",
           },
+          riskLevel: {
+            type: Type.STRING,
+            description: "Must be exactly one of: high, medium, low",
+          },
           reason: {
             type: Type.STRING,
             description:
               "Why this is confirmed, why it is unclear/conflicting, or why this missing detail is needed.",
           },
         },
-        required: ["name", "category", "description", "evidence", "confidence", "priority", "reason"],
+        required: [
+          "name",
+          "category",
+          "description",
+          "evidence",
+          "confidence",
+          "priority",
+          "riskLevel",
+          "reason",
+        ],
       },
+    },
+    healthScore: {
+      type: Type.OBJECT,
+      properties: {
+        score: {
+          type: Type.INTEGER,
+          description: "0 to 100 clarity and completeness score based on the client request.",
+        },
+        interpretation: {
+          type: Type.STRING,
+          description: "Short headline and explanation of the score.",
+        },
+        dimensions: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              label: { type: Type.STRING },
+              score: { type: Type.INTEGER },
+              status: { type: Type.STRING, description: "strong, moderate, or gap" },
+              note: { type: Type.STRING },
+            },
+            required: ["label", "score", "status", "note"],
+          },
+        },
+        areasForImprovement: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+      },
+      required: ["score", "interpretation", "dimensions", "areasForImprovement"],
+    },
+    risks: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          explanation: { type: Type.STRING },
+          impact: { type: Type.STRING },
+          priority: { type: Type.STRING, description: "high, medium, or low" },
+          suggestedResolution: { type: Type.STRING },
+        },
+        required: ["title", "explanation", "impact", "priority", "suggestedResolution"],
+      },
+    },
+    recommendations: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          action: { type: Type.STRING },
+          rationale: { type: Type.STRING },
+          priority: { type: Type.STRING, description: "high, medium, or low" },
+        },
+        required: ["title", "action", "rationale", "priority"],
+      },
+    },
+    complexity: {
+      type: Type.OBJECT,
+      properties: {
+        level: { type: Type.STRING, description: "Basic, Intermediate, or Advanced" },
+        summary: { type: Type.STRING },
+        factors: { type: Type.ARRAY, items: { type: Type.STRING } },
+      },
+      required: ["level", "summary", "factors"],
     },
     clientQuestions: {
       type: Type.ARRAY,
@@ -95,37 +175,36 @@ const ANALYSIS_RESPONSE_SCHEMA = {
     finalBrief: {
       type: Type.OBJECT,
       properties: {
+        projectTitle: { type: Type.STRING },
+        executiveSummary: { type: Type.STRING },
         overview: { type: Type.STRING },
-        objective: { type: Type.STRING },
-        confirmedRequirements: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
-        unclearRequirements: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
-        missingRequirements: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
-        expectedDeliverables: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
-        risksAndPriorities: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
+        objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
+        confirmedRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
+        unclearRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
+        missingRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
+        functionalRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
+        nonFunctionalRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
+        expectedDeliverables: { type: Type.ARRAY, items: { type: Type.STRING } },
+        technicalConsiderations: { type: Type.ARRAY, items: { type: Type.STRING } },
+        riskAssessment: { type: Type.ARRAY, items: { type: Type.STRING } },
+        aiRecommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
+        nextSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
       required: [
+        "projectTitle",
+        "executiveSummary",
         "overview",
-        "objective",
+        "objectives",
         "confirmedRequirements",
         "unclearRequirements",
         "missingRequirements",
+        "functionalRequirements",
+        "nonFunctionalRequirements",
         "expectedDeliverables",
-        "risksAndPriorities",
+        "technicalConsiderations",
+        "riskAssessment",
+        "aiRecommendations",
+        "nextSteps",
       ],
     },
   },
@@ -133,6 +212,10 @@ const ANALYSIS_RESPONSE_SCHEMA = {
     "projectTitle",
     "summary",
     "requirements",
+    "healthScore",
+    "risks",
+    "recommendations",
+    "complexity",
     "clientQuestions",
     "deliverables",
     "finalBrief",
@@ -144,26 +227,29 @@ Your job is to dissect raw client project requests into a validated, structured 
 
 Strict Classification Rules:
 1. "confirmed": ONLY facts explicitly and unambiguously stated in the client's text.
-   - "evidence" MUST be an exact, character-for-character verbatim substring or sentence copied from the client's input text. Do not paraphrase or alter punctuation inside "evidence".
-   - "priority" should be "none". "confidence" is typically "high".
-2. "unclear": Requirements mentioned in the text that are vague, subjective (e.g. "modern", "fast", "user-friendly", "good app", "as soon as possible"), underspecified, or mutually conflicting/contradictory (e.g. "only one page and a separate page for every product").
-   - "evidence" MUST be the exact verbatim substring from the client's text that contains the vague or conflicting phrase.
+   - "evidence" MUST be an exact, character-for-character verbatim substring or sentence copied from the client's input text.
+   - "priority" should be "none". "riskLevel" is typically "low". "confidence" is "high".
+2. "unclear": Requirements mentioned in the text that are vague, subjective (e.g. "modern", "fast", "user-friendly", "good app", "as soon as possible"), underspecified, or mutually conflicting/contradictory.
+   - "evidence" MUST be the exact verbatim substring from the client's text containing the vague or conflicting phrase.
    - "reason" MUST explain the exact ambiguity, subjectivity, or contradiction.
-3. "missing": Essential project details NOT mentioned in the client's text that are required for architecture, estimation, or delivery (such as budget, deadline, payment methods, product count/categories, target users, core features, authentication/roles, platform, hosting, or integrations).
+3. "missing": Essential project details NOT mentioned in the client's text that are required for architecture, estimation, or delivery (budget, deadline, payment methods, scale, user roles, platform, hosting, integrations).
    - "evidence" MUST be an empty string "". NEVER fabricate evidence for missing items.
-   - "reason" MUST explain why this missing detail matters for project scope and estimation.
-   - "priority" MUST be "high", "medium", or "low".
 
-Client Questions Rules:
-- Generate focused, non-duplicate clarification questions covering all unclear, conflicting, and missing items.
-- Rank priority ("high", "medium", "low") by impact on architecture, estimation, and feasibility.
-- Avoid generic filler questions; tailor questions to the domain and specific gaps in the request.
+Health Score Rules:
+- Evaluate 0-100 across 6 dimensions: Requirement Completeness, Scope Clarity, Deadline Clarity, Budget Clarity, Deliverable Clarity, Technical Specification Completeness.
+- Be honest and conservative when requests are vague or omit budget/deadlines.
 
-Deliverables Rules:
-- List concrete expected project deliverables (plus a discovery/sign-off deliverable if major gaps exist). Set "completed" to false.
+Risk Analysis & AI Recommendations Rules:
+- Identify real risks grounded in missing/unclear items (never generic filler).
+- Recommendations must be actionable next steps for discovery—never disguise AI suggestions as confirmed client requirements.
+- In finalBrief.nonFunctionalRequirements and finalBrief.technicalConsiderations, prefix AI suggestions with "[Proposed]" or "[Suggestion]" and verified client facts with "[Fact]" or "[Confirmed]".
 
-Final Brief Rules:
-- Do not state unconfirmed assumptions as confirmed facts. Keep overview and objective honest about open gaps.`;
+Complexity Rules:
+- Classify strictly as "Basic", "Intermediate", or "Advanced" and list concrete technical/scope factors.
+
+Client Questions & Deliverables Rules:
+- Generate focused, non-duplicate clarification questions ranked by impact ("high", "medium", "low").
+- List concrete expected deliverables with "completed": false.`;
 
 async function callGeminiStructured(prompt: string): Promise<unknown> {
   const ai = getGeminiClient();
@@ -183,7 +269,6 @@ async function callGeminiStructured(prompt: string): Promise<unknown> {
     throw new Error("The AI model returned an empty response.");
   }
 
-  // Strip optional markdown code fences if ever present
   const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
   return JSON.parse(cleaned);
 }
@@ -199,12 +284,12 @@ ${originalInput}
 Remember:
 - Every "confirmed" and "unclear" requirement's "evidence" field MUST be an exact verbatim substring from the Original Client Request above.
 - Every "missing" requirement MUST have "evidence": "".
-- Detect any conflicting statements as "unclear" and generate a high-priority clarification question asking the client to resolve the contradiction.`;
+- Detect any conflicting statements as "unclear" and generate a high-priority clarification question asking the client to resolve the contradiction.
+- Never present AI suggestions or proposed non-functional specs as confirmed client requirements.`;
 
   let lastError: string | null = null;
   let retryFeedback = "";
 
-  // Initial attempt + 1 automatic retry if JSON is invalid or confirmed evidence fails verification
   for (let attempt = 0; attempt < 2; attempt++) {
     const prompt =
       attempt === 0
@@ -221,7 +306,6 @@ Remember:
         continue;
       }
 
-      // If any confirmed requirement had unsupported evidence on attempt 0, retry once
       if (attempt === 0 && outcome.downgradedCount > 0) {
         retryFeedback = `One or more "confirmed" items cited evidence not found verbatim in the client request (${outcome.warnings.join(" ")}). Either provide an exact verbatim quote from the input or classify the item as "unclear" or "missing".`;
         continue;
@@ -232,7 +316,6 @@ Remember:
       const msg = err instanceof Error ? err.message : "Failed to parse AI output.";
       lastError = msg;
       retryFeedback = `Previous output failed with error: ${msg}. Return strictly valid JSON.`;
-      // If it's an API auth/quota error (not JSON parse/validation), don't waste a retry
       if (
         msg.includes("API_KEY_INVALID") ||
         msg.includes("PERMISSION_DENIED") ||

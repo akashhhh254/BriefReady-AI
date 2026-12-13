@@ -1,52 +1,82 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import type {
   AnalysisResult,
+  ClientQuestion,
   DeliverableItem,
   FinalBriefSections,
   HealthResponse,
+  QuestionPriority,
 } from "../shared/types";
 
+export interface SessionEntry {
+  analysis: AnalysisResult;
+  editedBrief: FinalBriefSections;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  type: "success" | "error" | "info";
+}
+
 interface BriefContextValue {
+  history: SessionEntry[];
+  activeId: string | null;
   analysis: AnalysisResult | null;
+  editedBrief: FinalBriefSections | null;
   draftInput: string;
   setDraftInput: (val: string) => void;
   health: HealthResponse | null;
   isAnalyzing: boolean;
+  isExportingPdf: boolean;
   analyzeError: { message: string; demoAvailable?: boolean } | null;
   clearError: () => void;
+  toasts: ToastItem[];
+  showToast: (message: string, type?: ToastItem["type"]) => void;
+  dismissToast: (id: string) => void;
   runAnalysis: (input: string, options?: { useDemo?: boolean }) => Promise<boolean>;
+  selectHistoryAnalysis: (id: string) => void;
+  deleteHistoryAnalysis: (id: string) => void;
   revalidateAnalysis: () => Promise<{ valid: boolean; message: string }>;
+  updateQuestion: (id: string, updates: Partial<ClientQuestion>) => void;
+  addCustomQuestion: (
+    question: string,
+    relatedRequirement: string,
+    reason: string,
+    priority: QuestionPriority
+  ) => void;
+  deleteQuestion: (id: string) => void;
   toggleDeliverable: (id: string) => void;
+  updateDeliverable: (id: string, name: string, description: string) => void;
   addCustomDeliverable: (name: string, description: string) => void;
-  removeCustomDeliverable: (id: string) => void;
-  editedBrief: FinalBriefSections | null;
+  removeDeliverable: (id: string) => void;
   updateBriefField: <K extends keyof FinalBriefSections>(
     field: K,
     value: FinalBriefSections[K]
   ) => void;
   resetBriefToGenerated: () => void;
+  downloadPdfReport: () => Promise<void>;
   clearSession: () => void;
 }
 
 const BriefContext = createContext<BriefContextValue | undefined>(undefined);
 
-const SESSION_KEY_ANALYSIS = "briefready_session_analysis_v1";
-const SESSION_KEY_BRIEF = "briefready_session_brief_v1";
+const SESSION_HISTORY_KEY = "briefready_session_history_v2";
+const SESSION_ACTIVE_KEY = "briefready_session_active_v2";
 
 export function BriefProvider({ children }: { children: React.ReactNode }) {
-  const [analysis, setAnalysis] = useState<AnalysisResult | null>(() => {
+  const [history, setHistory] = useState<SessionEntry[]>(() => {
     try {
-      const saved = sessionStorage.getItem(SESSION_KEY_ANALYSIS);
-      return saved ? (JSON.parse(saved) as AnalysisResult) : null;
+      const saved = sessionStorage.getItem(SESSION_HISTORY_KEY);
+      return saved ? (JSON.parse(saved) as SessionEntry[]) : [];
     } catch {
-      return null;
+      return [];
     }
   });
 
-  const [editedBrief, setEditedBrief] = useState<FinalBriefSections | null>(() => {
+  const [activeId, setActiveId] = useState<string | null>(() => {
     try {
-      const saved = sessionStorage.getItem(SESSION_KEY_BRIEF);
-      return saved ? (JSON.parse(saved) as FinalBriefSections) : null;
+      return sessionStorage.getItem(SESSION_ACTIVE_KEY);
     } catch {
       return null;
     }
@@ -55,10 +85,17 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
   const [draftInput, setDraftInput] = useState<string>("");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<{
     message: string;
     demoAvailable?: boolean;
   } | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const activeEntry =
+    history.find((entry) => entry.analysis.id === activeId) ?? history[0] ?? null;
+  const analysis = activeEntry?.analysis ?? null;
+  const editedBrief = activeEntry?.editedBrief ?? null;
 
   useEffect(() => {
     fetch("/api/health")
@@ -67,35 +104,53 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
         if (data) setHealth(data);
       })
       .catch(() => {
-        // Ignore silent health poll error; UI handles offline errors during actions
+        // Ignore silent health poll failure
       });
   }, []);
 
   useEffect(() => {
     try {
-      if (analysis) {
-        sessionStorage.setItem(SESSION_KEY_ANALYSIS, JSON.stringify(analysis));
-      } else {
-        sessionStorage.removeItem(SESSION_KEY_ANALYSIS);
-      }
+      sessionStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(history));
     } catch {
       // Ignore storage quota errors
     }
-  }, [analysis]);
+  }, [history]);
 
   useEffect(() => {
     try {
-      if (editedBrief) {
-        sessionStorage.setItem(SESSION_KEY_BRIEF, JSON.stringify(editedBrief));
+      if (activeId) {
+        sessionStorage.setItem(SESSION_ACTIVE_KEY, activeId);
       } else {
-        sessionStorage.removeItem(SESSION_KEY_BRIEF);
+        sessionStorage.removeItem(SESSION_ACTIVE_KEY);
       }
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage errors
     }
-  }, [editedBrief]);
+  }, [activeId]);
+
+  const showToast = (message: string, type: ToastItem["type"] = "success") => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
+  };
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
 
   const clearError = () => setAnalyzeError(null);
+
+  const mutateActiveEntry = (
+    updater: (entry: SessionEntry) => SessionEntry
+  ) => {
+    if (!activeEntry) return;
+    const targetId = activeEntry.analysis.id;
+    setHistory((prev) =>
+      prev.map((item) => (item.analysis.id === targetId ? updater(item) : item))
+    );
+  };
 
   const runAnalysis = async (
     input: string,
@@ -104,11 +159,15 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     setIsAnalyzing(true);
     setAnalyzeError(null);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 45000);
+
     try {
       const response = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ input, useDemo: Boolean(options?.useDemo) }),
+        signal: controller.signal,
       });
 
       const data = await response.json();
@@ -122,18 +181,54 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       }
 
       const result = data as AnalysisResult;
-      setAnalysis(result);
-      setEditedBrief(structuredClone(result.finalBrief));
+      const newEntry: SessionEntry = {
+        analysis: result,
+        editedBrief: structuredClone(result.finalBrief),
+      };
+
+      setHistory((prev) => [newEntry, ...prev].slice(0, 15));
+      setActiveId(result.id);
       setDraftInput(result.originalInput);
+      showToast(
+        result.mode === "demo"
+          ? "Sample Demo analysis loaded."
+          : "Project analysis completed and verified.",
+        "success"
+      );
       return true;
-    } catch {
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === "AbortError";
       setAnalyzeError({
-        message: "Network error while contacting the BriefReady analysis server.",
+        message: isAbort
+          ? "The analysis request timed out. Please try again."
+          : "Network error while contacting the BriefReady analysis server.",
+        demoAvailable: true,
       });
       return false;
     } finally {
+      clearTimeout(timeoutId);
       setIsAnalyzing(false);
     }
+  };
+
+  const selectHistoryAnalysis = (id: string) => {
+    const found = history.find((item) => item.analysis.id === id);
+    if (found) {
+      setActiveId(found.analysis.id);
+      setDraftInput(found.analysis.originalInput);
+      showToast(`Opened "${found.analysis.projectTitle}"`, "info");
+    }
+  };
+
+  const deleteHistoryAnalysis = (id: string) => {
+    setHistory((prev) => {
+      const next = prev.filter((item) => item.analysis.id !== id);
+      if (activeId === id) {
+        setActiveId(next[0]?.analysis.id ?? null);
+      }
+      return next;
+    });
+    showToast("Analysis removed from session history.", "info");
   };
 
   const revalidateAnalysis = async (): Promise<{ valid: boolean; message: string }> => {
@@ -161,15 +256,15 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
         };
       }
       const verified = data.verifiedAnalysis as AnalysisResult;
-      // Preserve user deliverable toggle/custom edits
-      setAnalysis((prev) =>
-        prev
-          ? {
-              ...verified,
-              deliverables: prev.deliverables,
-            }
-          : verified
-      );
+      mutateActiveEntry((entry) => ({
+        ...entry,
+        analysis: {
+          ...verified,
+          id: entry.analysis.id,
+          deliverables: entry.analysis.deliverables,
+          clientQuestions: entry.analysis.clientQuestions,
+        },
+      }));
       return {
         valid: true,
         message:
@@ -182,28 +277,108 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const syncDeliverablesToBrief = (nextDeliverables: DeliverableItem[]) => {
-    setEditedBrief((prev) =>
-      prev
-        ? {
-            ...prev,
-            expectedDeliverables: nextDeliverables.map(
-              (d) => `${d.completed ? "[Done] " : ""}${d.name}: ${d.description}`
-            ),
-          }
-        : prev
-    );
+  const syncQuestionsToBrief = (
+    questions: ClientQuestion[],
+    brief: FinalBriefSections
+  ): FinalBriefSections => ({
+    ...brief,
+    clientQuestions: questions.map((q) => {
+      const ans = q.answer?.trim() ? ` — Answer: ${q.answer.trim()}` : "";
+      return `[${q.priority.toUpperCase()}] ${q.question}${ans}`;
+    }),
+  });
+
+  const updateQuestion = (id: string, updates: Partial<ClientQuestion>) => {
+    mutateActiveEntry((entry) => {
+      const nextQuestions = entry.analysis.clientQuestions.map((q) =>
+        q.id === id ? { ...q, ...updates } : q
+      );
+      return {
+        analysis: { ...entry.analysis, clientQuestions: nextQuestions },
+        editedBrief: syncQuestionsToBrief(nextQuestions, entry.editedBrief),
+      };
+    });
   };
 
+  const addCustomQuestion = (
+    question: string,
+    relatedRequirement: string,
+    reason: string,
+    priority: QuestionPriority
+  ) => {
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    const newQ: ClientQuestion = {
+      id: `q-custom-${Date.now()}`,
+      question: trimmed,
+      relatedRequirement: relatedRequirement.trim() || "General Scope",
+      reason: reason.trim() || "Added during project review.",
+      priority,
+      answer: "",
+      isCustom: true,
+    };
+    mutateActiveEntry((entry) => {
+      const nextQuestions = [...entry.analysis.clientQuestions, newQ];
+      return {
+        analysis: { ...entry.analysis, clientQuestions: nextQuestions },
+        editedBrief: syncQuestionsToBrief(nextQuestions, entry.editedBrief),
+      };
+    });
+    showToast("Custom question added.", "success");
+  };
+
+  const deleteQuestion = (id: string) => {
+    mutateActiveEntry((entry) => {
+      const nextQuestions = entry.analysis.clientQuestions.filter((q) => q.id !== id);
+      return {
+        analysis: { ...entry.analysis, clientQuestions: nextQuestions },
+        editedBrief: syncQuestionsToBrief(nextQuestions, entry.editedBrief),
+      };
+    });
+    showToast("Question removed.", "info");
+  };
+
+  const syncDeliverablesToBrief = (
+    nextDeliverables: DeliverableItem[],
+    brief: FinalBriefSections
+  ): FinalBriefSections => ({
+    ...brief,
+    expectedDeliverables: nextDeliverables.map(
+      (d) => `${d.completed ? "[Done] " : ""}${d.name}: ${d.description}`
+    ),
+  });
+
   const toggleDeliverable = (id: string) => {
-    setAnalysis((prev) => {
-      if (!prev) return prev;
-      const nextDeliverables = prev.deliverables.map((d) =>
+    mutateActiveEntry((entry) => {
+      const nextDeliverables = entry.analysis.deliverables.map((d) =>
         d.id === id ? { ...d, completed: !d.completed } : d
       );
-      syncDeliverablesToBrief(nextDeliverables);
-      return { ...prev, deliverables: nextDeliverables };
+      return {
+        analysis: { ...entry.analysis, deliverables: nextDeliverables },
+        editedBrief: syncDeliverablesToBrief(nextDeliverables, entry.editedBrief),
+      };
     });
+  };
+
+  const updateDeliverable = (id: string, name: string, description: string) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    mutateActiveEntry((entry) => {
+      const nextDeliverables = entry.analysis.deliverables.map((d) =>
+        d.id === id
+          ? {
+              ...d,
+              name: trimmedName,
+              description: description.trim() || trimmedName,
+            }
+          : d
+      );
+      return {
+        analysis: { ...entry.analysis, deliverables: nextDeliverables },
+        editedBrief: syncDeliverablesToBrief(nextDeliverables, entry.editedBrief),
+      };
+    });
+    showToast("Deliverable updated.", "success");
   };
 
   const addCustomDeliverable = (name: string, description: string) => {
@@ -216,62 +391,125 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       completed: false,
       isCustom: true,
     };
-    setAnalysis((prev) => {
-      if (!prev) return prev;
-      const nextDeliverables = [...prev.deliverables, newItem];
-      syncDeliverablesToBrief(nextDeliverables);
-      return { ...prev, deliverables: nextDeliverables };
+    mutateActiveEntry((entry) => {
+      const nextDeliverables = [...entry.analysis.deliverables, newItem];
+      return {
+        analysis: { ...entry.analysis, deliverables: nextDeliverables },
+        editedBrief: syncDeliverablesToBrief(nextDeliverables, entry.editedBrief),
+      };
     });
+    showToast("Deliverable added.", "success");
   };
 
-  const removeCustomDeliverable = (id: string) => {
-    setAnalysis((prev) => {
-      if (!prev) return prev;
-      const nextDeliverables = prev.deliverables.filter((d) => d.id !== id);
-      syncDeliverablesToBrief(nextDeliverables);
-      return { ...prev, deliverables: nextDeliverables };
+  const removeDeliverable = (id: string) => {
+    mutateActiveEntry((entry) => {
+      const nextDeliverables = entry.analysis.deliverables.filter((d) => d.id !== id);
+      return {
+        analysis: { ...entry.analysis, deliverables: nextDeliverables },
+        editedBrief: syncDeliverablesToBrief(nextDeliverables, entry.editedBrief),
+      };
     });
+    showToast("Deliverable removed.", "info");
   };
 
   const updateBriefField = <K extends keyof FinalBriefSections>(
     field: K,
     value: FinalBriefSections[K]
   ) => {
-    setEditedBrief((prev) => (prev ? { ...prev, [field]: value } : prev));
+    mutateActiveEntry((entry) => ({
+      ...entry,
+      editedBrief: { ...entry.editedBrief, [field]: value },
+    }));
   };
 
   const resetBriefToGenerated = () => {
-    if (!analysis) return;
-    setEditedBrief(structuredClone(analysis.finalBrief));
+    mutateActiveEntry((entry) => ({
+      ...entry,
+      editedBrief: structuredClone(entry.analysis.finalBrief),
+    }));
+    showToast("Brief reset to original verified draft.", "info");
+  };
+
+  const downloadPdfReport = async () => {
+    if (!analysis || !editedBrief) return;
+    setIsExportingPdf(true);
+    try {
+      const response = await fetch("/api/export/pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ analysis, editedBrief }),
+      });
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => null);
+        throw new Error(errData?.error || "Failed to generate PDF report.");
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const slug = (editedBrief.projectTitle || analysis.projectTitle)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `briefready-${slug || "report"}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      showToast("Professional 8-page PDF report downloaded.", "success");
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "PDF export failed.",
+        "error"
+      );
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   const clearSession = () => {
-    setAnalysis(null);
-    setEditedBrief(null);
+    setHistory([]);
+    setActiveId(null);
     setDraftInput("");
     setAnalyzeError(null);
-    sessionStorage.removeItem(SESSION_KEY_ANALYSIS);
-    sessionStorage.removeItem(SESSION_KEY_BRIEF);
+    sessionStorage.removeItem(SESSION_HISTORY_KEY);
+    sessionStorage.removeItem(SESSION_ACTIVE_KEY);
+    showToast("Temporary session data cleared.", "info");
   };
 
   return (
     <BriefContext.Provider
       value={{
+        history,
+        activeId,
         analysis,
+        editedBrief,
         draftInput,
         setDraftInput,
         health,
         isAnalyzing,
+        isExportingPdf,
         analyzeError,
         clearError,
+        toasts,
+        showToast,
+        dismissToast,
         runAnalysis,
+        selectHistoryAnalysis,
+        deleteHistoryAnalysis,
         revalidateAnalysis,
+        updateQuestion,
+        addCustomQuestion,
+        deleteQuestion,
         toggleDeliverable,
+        updateDeliverable,
         addCustomDeliverable,
-        removeCustomDeliverable,
-        editedBrief,
+        removeDeliverable,
         updateBriefField,
         resetBriefToGenerated,
+        downloadPdfReport,
         clearSession,
       }}
     >

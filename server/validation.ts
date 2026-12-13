@@ -1,19 +1,27 @@
 import type {
   AnalysisResult,
   ClientQuestion,
+  ComplexityLevel,
   ConfidenceLevel,
   DeliverableItem,
   FinalBriefSections,
+  HealthDimension,
   PriorityLevel,
+  ProjectComplexity,
+  ProjectHealthScore,
   QuestionPriority,
+  RecommendationItem,
   RequirementCategory,
   RequirementItem,
+  RiskItem,
+  RiskLevel,
 } from "../src/shared/types.ts";
 
 const VALID_CATEGORIES = new Set<string>(["confirmed", "unclear", "missing"]);
 const VALID_CONFIDENCE = new Set<string>(["high", "medium", "low"]);
 const VALID_PRIORITY = new Set<string>(["high", "medium", "low", "none"]);
-const VALID_Q_PRIORITY = new Set<string>(["high", "medium", "low"]);
+const VALID_RISK = new Set<string>(["high", "medium", "low"]);
+const VALID_COMPLEXITY = new Set<string>(["Basic", "Intermediate", "Advanced"]);
 
 const PRIORITY_RANK: Record<QuestionPriority, number> = {
   high: 0,
@@ -47,7 +55,6 @@ export function isEvidenceInInput(evidence: string, originalInput: string): bool
     return true;
   }
 
-  // Allow stripping outer quotation marks if the model wrapped a verbatim substring in quotes
   const unquoted = normalizedEvidence.replace(/^["']+|["']+$/g, "").trim();
   if (unquoted.length >= 2 && normalizedInput.includes(unquoted)) {
     return true;
@@ -75,6 +82,107 @@ function asStringArray(val: unknown): string[] {
   return val
     .map((item) => (typeof item === "string" ? item.trim() : ""))
     .filter((item) => item.length > 0);
+}
+
+function clampScore(num: unknown, fallback = 50): number {
+  const n = typeof num === "number" && Number.isFinite(num) ? num : fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function deriveHealthScore(
+  rawHealth: unknown,
+  requirements: RequirementItem[]
+): ProjectHealthScore {
+  const confirmedCount = requirements.filter((r) => r.category === "confirmed").length;
+  const totalCount = Math.max(1, requirements.length);
+  const ratioScore = Math.round((confirmedCount / totalCount) * 100);
+
+  const h =
+    rawHealth && typeof rawHealth === "object" && !Array.isArray(rawHealth)
+      ? (rawHealth as Record<string, unknown>)
+      : {};
+
+  const score = clampScore(h.score, Math.max(15, Math.min(85, ratioScore + 15)));
+  const interpretation =
+    asNonEmptyString(h.interpretation) ||
+    (score >= 75
+      ? "Strong Clarity — Most core requirements are well-defined, with minor details to verify."
+      : score >= 45
+        ? "Moderate Clarity — Key objectives exist, but several ambiguities and missing specs need client input."
+        : "Early Concept — High Ambiguity. Critical scope, timeline, or commercial parameters remain undefined.");
+
+  const rawDims = Array.isArray(h.dimensions) ? h.dimensions : [];
+  const dimensions: HealthDimension[] = rawDims
+    .map((entry) => {
+      if (!entry || typeof entry !== "object") return null;
+      const d = entry as Record<string, unknown>;
+      const label = asNonEmptyString(d.label);
+      if (!label) return null;
+      const dimScore = clampScore(d.score, score);
+      const rawStatus = asNonEmptyString(d.status).toLowerCase();
+      const status: "strong" | "moderate" | "gap" =
+        rawStatus === "strong" || rawStatus === "moderate" || rawStatus === "gap"
+          ? rawStatus
+          : dimScore >= 70
+            ? "strong"
+            : dimScore >= 40
+              ? "moderate"
+              : "gap";
+      return {
+        label,
+        score: dimScore,
+        status,
+        note: asNonEmptyString(d.note) || "Evaluated from provided project details.",
+      };
+    })
+    .filter((d): d is HealthDimension => d !== null);
+
+  const fallbackDimensions: HealthDimension[] =
+    dimensions.length >= 4
+      ? dimensions
+      : [
+          {
+            label: "Requirement Completeness",
+            score: ratioScore,
+            status: ratioScore >= 70 ? "strong" : ratioScore >= 40 ? "moderate" : "gap",
+            note: `${confirmedCount} of ${totalCount} identified requirements are explicitly confirmed.`,
+          },
+          {
+            label: "Scope Clarity",
+            score,
+            status: score >= 70 ? "strong" : score >= 40 ? "moderate" : "gap",
+            note: "Assessed from specificity of stated features and boundaries.",
+          },
+          {
+            label: "Deadline Clarity",
+            score: 25,
+            status: "gap",
+            note: "Requires verified launch milestone or delivery window.",
+          },
+          {
+            label: "Budget Clarity",
+            score: 20,
+            status: "gap",
+            note: "Requires commercial budget constraints.",
+          },
+        ];
+
+  const areasForImprovement = asStringArray(h.areasForImprovement);
+  if (areasForImprovement.length === 0) {
+    requirements
+      .filter((r) => r.category !== "confirmed")
+      .slice(0, 4)
+      .forEach((r) => areasForImprovement.push(`Clarify ${r.name}: ${r.reason}`));
+  }
+
+  return {
+    score,
+    interpretation,
+    dimensions: fallbackDimensions,
+    areasForImprovement,
+    disclaimer:
+      "Indicative AI readiness assessment based solely on the clarity and completeness of the provided text—not a guaranteed prediction of project success.",
+  };
 }
 
 export function validateAndVerifyAnalysis(
@@ -141,6 +249,7 @@ export function validateAndVerifyAnalysis(
     let evidence = asNonEmptyString(r.evidence);
     const rawConf = asNonEmptyString(r.confidence).toLowerCase();
     const rawPrio = asNonEmptyString(r.priority).toLowerCase();
+    const rawRisk = asNonEmptyString(r.riskLevel).toLowerCase();
     let reason = asNonEmptyString(r.reason);
 
     if (!name) {
@@ -161,6 +270,13 @@ export function validateAndVerifyAnalysis(
       : category === "confirmed"
         ? "none"
         : "medium";
+    let riskLevel: RiskLevel = VALID_RISK.has(rawRisk)
+      ? (rawRisk as RiskLevel)
+      : priority === "high" || priority === "medium" || priority === "low"
+        ? priority
+        : category === "confirmed"
+          ? "low"
+          : "medium";
 
     let evidenceVerified = false;
     let originalCategory: RequirementCategory | undefined;
@@ -178,6 +294,7 @@ export function validateAndVerifyAnalysis(
         evidenceVerified = false;
         confidence = "low";
         if (priority === "none") priority = "medium";
+        riskLevel = "medium";
         const downgradeNote =
           "Downgraded from Confirmed because the cited evidence was not found verbatim in the original client request.";
         reason = reason ? `${downgradeNote} Original note: ${reason}` : downgradeNote;
@@ -201,7 +318,6 @@ export function validateAndVerifyAnalysis(
       if (priority === "none") priority = "medium";
       if (!reason) reason = "Requires clarification from the client.";
     } else {
-      // category === "missing"
       if (evidence.length > 0) {
         warnings.push(
           `Stripped evidence from Missing requirement "${name}" because missing items cannot cite source quotes.`
@@ -221,6 +337,7 @@ export function validateAndVerifyAnalysis(
       evidence,
       confidence,
       priority,
+      riskLevel,
       reason,
       evidenceVerified,
       ...(originalCategory ? { originalCategory } : {}),
@@ -231,6 +348,7 @@ export function validateAndVerifyAnalysis(
     errors.push("At least one valid requirement is required.");
   }
 
+  // Client Questions
   const rawQuestions = obj.clientQuestions as unknown[];
   const seenQuestions = new Set<string>();
   const clientQuestions: ClientQuestion[] = [];
@@ -252,7 +370,7 @@ export function validateAndVerifyAnalysis(
     if (seenQuestions.has(normalizedKey)) return;
     seenQuestions.add(normalizedKey);
 
-    const priority: QuestionPriority = VALID_Q_PRIORITY.has(rawPrio)
+    const priority: QuestionPriority = VALID_RISK.has(rawPrio)
       ? (rawPrio as QuestionPriority)
       : "medium";
 
@@ -262,11 +380,14 @@ export function validateAndVerifyAnalysis(
       relatedRequirement,
       reason,
       priority,
+      answer: typeof q.answer === "string" ? q.answer : "",
+      isCustom: Boolean(q.isCustom),
     });
   });
 
   clientQuestions.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
 
+  // Deliverables
   const rawDeliverables = obj.deliverables as unknown[];
   const deliverables: DeliverableItem[] = [];
   rawDeliverables.forEach((entry, index) => {
@@ -298,49 +419,172 @@ export function validateAndVerifyAnalysis(
     };
   }
 
+  // Risks
+  const rawRisks = Array.isArray(obj.risks) ? obj.risks : [];
+  const risks: RiskItem[] = rawRisks
+    .map((entry, idx): RiskItem | null => {
+      if (!entry || typeof entry !== "object") return null;
+      const rk = entry as Record<string, unknown>;
+      const title = asNonEmptyString(rk.title);
+      if (!title) return null;
+      const rawPrio = asNonEmptyString(rk.priority).toLowerCase();
+      return {
+        id: asNonEmptyString(rk.id) || `risk-${idx + 1}`,
+        title,
+        explanation: asNonEmptyString(rk.explanation) || title,
+        impact: asNonEmptyString(rk.impact) || "May delay estimation or implementation.",
+        priority: VALID_RISK.has(rawPrio) ? (rawPrio as RiskLevel) : "medium",
+        suggestedResolution:
+          asNonEmptyString(rk.suggestedResolution) || "Clarify with client prior to build.",
+      };
+    })
+    .filter((r): r is RiskItem => r !== null);
+
+  if (risks.length === 0) {
+    requirements
+      .filter((r) => r.category !== "confirmed")
+      .slice(0, 4)
+      .forEach((r, idx) => {
+        risks.push({
+          id: `risk-derived-${idx + 1}`,
+          title: `${r.category === "unclear" ? "Ambiguity" : "Missing Spec"}: ${r.name}`,
+          explanation: r.reason,
+          impact: "Can lead to inaccurate effort estimates or rework.",
+          priority: r.riskLevel,
+          suggestedResolution: `Confirm ${r.name.toLowerCase()} details with the client.`,
+        });
+      });
+  }
+  risks.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
+
+  // Recommendations
+  const rawRecs = Array.isArray(obj.recommendations) ? obj.recommendations : [];
+  const recommendations: RecommendationItem[] = rawRecs
+    .map((entry, idx): RecommendationItem | null => {
+      if (!entry || typeof entry !== "object") return null;
+      const rc = entry as Record<string, unknown>;
+      const title = asNonEmptyString(rc.title);
+      if (!title) return null;
+      const rawPrio = asNonEmptyString(rc.priority).toLowerCase();
+      return {
+        id: asNonEmptyString(rc.id) || `rec-${idx + 1}`,
+        title,
+        action: asNonEmptyString(rc.action) || title,
+        rationale: asNonEmptyString(rc.rationale) || "Reduces scope uncertainty.",
+        priority: VALID_RISK.has(rawPrio) ? (rawPrio as RiskLevel) : "medium",
+      };
+    })
+    .filter((r): r is RecommendationItem => r !== null);
+
+  if (recommendations.length === 0) {
+    clientQuestions.slice(0, 4).forEach((q, idx) => {
+      recommendations.push({
+        id: `rec-derived-${idx + 1}`,
+        title: `Clarify ${q.relatedRequirement}`,
+        action: q.question,
+        rationale: q.reason,
+        priority: q.priority,
+      });
+    });
+  }
+
+  // Complexity
+  const rawComp =
+    obj.complexity && typeof obj.complexity === "object" && !Array.isArray(obj.complexity)
+      ? (obj.complexity as Record<string, unknown>)
+      : {};
+  const rawLevel = asNonEmptyString(rawComp.level);
+  const complexity: ProjectComplexity = {
+    level: VALID_COMPLEXITY.has(rawLevel) ? (rawLevel as ComplexityLevel) : "Intermediate",
+    summary:
+      asNonEmptyString(rawComp.summary) ||
+      "Complexity estimated from requested capabilities and unresolved architectural dependencies.",
+    factors:
+      asStringArray(rawComp.factors).length > 0
+        ? asStringArray(rawComp.factors)
+        : ["Scope boundaries require confirmation before final technical sizing."],
+  };
+
+  // Health Score
+  const healthScore = deriveHealthScore(obj.healthScore, requirements);
+
+  // 15-Section Final Brief
   const rawBrief = obj.finalBrief as Record<string, unknown>;
   const confirmedReqs = requirements.filter((r) => r.category === "confirmed");
   const unclearReqs = requirements.filter((r) => r.category === "unclear");
   const missingReqs = requirements.filter((r) => r.category === "missing");
 
   const finalBrief: FinalBriefSections = {
+    projectTitle: asNonEmptyString(rawBrief.projectTitle) || projectTitle,
+    executiveSummary: asNonEmptyString(rawBrief.executiveSummary) || summary,
     overview: asNonEmptyString(rawBrief.overview) || summary,
-    objective:
-      asNonEmptyString(rawBrief.objective) ||
-      `Clarify open specifications and deliver ${projectTitle} once key assumptions and constraints are confirmed.`,
+    objectives:
+      asStringArray(rawBrief.objectives).length > 0
+        ? asStringArray(rawBrief.objectives)
+        : [
+            asNonEmptyString(rawBrief.objective) ||
+              `Clarify open specifications and deliver ${projectTitle} once key constraints are confirmed.`,
+          ],
     confirmedRequirements: confirmedReqs.map(
       (r) => `${r.name}: ${r.description} (Evidence: "${r.evidence}")`
     ),
     unclearRequirements: unclearReqs.map((r) => `${r.name} — ${r.reason}`),
     missingRequirements: missingReqs.map((r) => `${r.name} — ${r.reason}`),
+    functionalRequirements:
+      asStringArray(rawBrief.functionalRequirements).length > 0
+        ? asStringArray(rawBrief.functionalRequirements)
+        : [
+            ...confirmedReqs.map((r) => `[Confirmed] ${r.name}: ${r.description}`),
+            ...unclearReqs.map((r) => `[Clarify] ${r.name}: ${r.description}`),
+          ],
+    nonFunctionalRequirements:
+      asStringArray(rawBrief.nonFunctionalRequirements).length > 0
+        ? asStringArray(rawBrief.nonFunctionalRequirements)
+        : [
+            "[Proposed] Responsive design, fast page load benchmarks, and WCAG AA accessibility pending client confirmation.",
+          ],
     expectedDeliverables:
       deliverables.length > 0
         ? deliverables.map((d) => `${d.name}: ${d.description}`)
         : asStringArray(rawBrief.expectedDeliverables),
+    technicalConsiderations:
+      asStringArray(rawBrief.technicalConsiderations).length > 0
+        ? asStringArray(rawBrief.technicalConsiderations)
+        : [
+            "[Suggestion] Finalize architecture, hosting, and integration stack once missing specs and budget are confirmed.",
+          ],
     clientQuestions: clientQuestions.map(
       (q) => `[${q.priority.toUpperCase()}] ${q.question}`
     ),
-    risksAndPriorities: (() => {
-      const provided = asStringArray(rawBrief.risksAndPriorities);
-      if (provided.length > 0 && downgradedCount === 0) return provided;
-      const derived = requirements
-        .filter((r) => r.category !== "confirmed" && (r.priority === "high" || r.priority === "medium"))
-        .map(
-          (r) =>
-            `${r.priority === "high" ? "High" : "Medium"} Priority (${r.category === "unclear" ? "Clarification needed" : "Missing spec"}): ${r.name} — ${r.reason}`
-        );
-      return derived.length > 0 ? derived : ["No high-priority scope risks identified."];
-    })(),
+    riskAssessment: risks.map(
+      (rk) => `[${rk.priority.toUpperCase()}] ${rk.title} — ${rk.suggestedResolution}`
+    ),
+    aiRecommendations: recommendations.map(
+      (rc) => `[${rc.priority.toUpperCase()}] ${rc.title}: ${rc.action}`
+    ),
+    nextSteps:
+      asStringArray(rawBrief.nextSteps).length > 0
+        ? asStringArray(rawBrief.nextSteps)
+        : [
+            "Share the prioritized clarification questions with the client.",
+            "Confirm missing budget, timeline, and technical specifications.",
+            "Sign off on the updated project brief and deliverable milestones.",
+          ],
   };
 
   const analysis: AnalysisResult = {
+    id: asNonEmptyString(obj.id) || `analysis-${Date.now()}`,
     projectTitle,
     summary,
     originalInput,
     mode,
     ...(notice ? { notice } : {}),
-    analyzedAt: new Date().toISOString(),
+    analyzedAt: asNonEmptyString(obj.analyzedAt) || new Date().toISOString(),
     requirements,
+    healthScore,
+    risks,
+    recommendations,
+    complexity,
     clientQuestions,
     deliverables,
     finalBrief,

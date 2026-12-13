@@ -4,7 +4,11 @@ export type ConfidenceLevel = "high" | "medium" | "low";
 
 export type PriorityLevel = "high" | "medium" | "low" | "none";
 
+export type RiskLevel = "high" | "medium" | "low";
+
 export type QuestionPriority = "high" | "medium" | "low";
+
+export type ComplexityLevel = "Basic" | "Intermediate" | "Advanced";
 
 export interface RequirementItem {
   id: string;
@@ -14,9 +18,48 @@ export interface RequirementItem {
   evidence: string;
   confidence: ConfidenceLevel;
   priority: PriorityLevel;
+  riskLevel: RiskLevel;
   reason: string;
   evidenceVerified: boolean;
   originalCategory?: RequirementCategory;
+}
+
+export interface HealthDimension {
+  label: string;
+  score: number; // 0 - 100
+  status: "strong" | "moderate" | "gap";
+  note: string;
+}
+
+export interface ProjectHealthScore {
+  score: number; // 0 - 100
+  interpretation: string;
+  dimensions: HealthDimension[];
+  areasForImprovement: string[];
+  disclaimer: string;
+}
+
+export interface RiskItem {
+  id: string;
+  title: string;
+  explanation: string;
+  impact: string;
+  priority: RiskLevel;
+  suggestedResolution: string;
+}
+
+export interface RecommendationItem {
+  id: string;
+  title: string;
+  action: string;
+  rationale: string;
+  priority: RiskLevel;
+}
+
+export interface ProjectComplexity {
+  level: ComplexityLevel;
+  summary: string;
+  factors: string[];
 }
 
 export interface ClientQuestion {
@@ -25,6 +68,8 @@ export interface ClientQuestion {
   relatedRequirement: string;
   reason: string;
   priority: QuestionPriority;
+  answer?: string;
+  isCustom?: boolean;
 }
 
 export interface DeliverableItem {
@@ -36,14 +81,21 @@ export interface DeliverableItem {
 }
 
 export interface FinalBriefSections {
+  projectTitle: string;
+  executiveSummary: string;
   overview: string;
-  objective: string;
+  objectives: string[];
   confirmedRequirements: string[];
   unclearRequirements: string[];
   missingRequirements: string[];
+  functionalRequirements: string[];
+  nonFunctionalRequirements: string[];
   expectedDeliverables: string[];
+  technicalConsiderations: string[];
   clientQuestions: string[];
-  risksAndPriorities: string[];
+  riskAssessment: string[];
+  aiRecommendations: string[];
+  nextSteps: string[];
 }
 
 export interface ValidationReport {
@@ -55,6 +107,7 @@ export interface ValidationReport {
 }
 
 export interface AnalysisResult {
+  id: string;
   projectTitle: string;
   summary: string;
   originalInput: string;
@@ -62,6 +115,10 @@ export interface AnalysisResult {
   notice?: string;
   analyzedAt: string;
   requirements: RequirementItem[];
+  healthScore: ProjectHealthScore;
+  risks: RiskItem[];
+  recommendations: RecommendationItem[];
+  complexity: ProjectComplexity;
   clientQuestions: ClientQuestion[];
   deliverables: DeliverableItem[];
   finalBrief: FinalBriefSections;

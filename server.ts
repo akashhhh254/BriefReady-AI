@@ -5,6 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { analyzeWithGemini, AI_MODEL_NAME, isGeminiConfigured } from "./server/analyzer.ts";
 import { buildDemoAnalysis, SAMPLE_CLIENT_INPUT } from "./server/demoData.ts";
+import { generateProjectReportPdf } from "./server/pdfExport.ts";
 import { normalizeTextForMatch, validateAndVerifyAnalysis } from "./server/validation.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -154,6 +155,64 @@ async function createServer() {
       verifiedEvidenceCount: outcome.verifiedEvidenceCount,
       verifiedAnalysis: outcome.analysis,
     });
+  });
+
+  // Generate multi-page PDF report from current edited brief and analysis
+  app.post("/api/export/pdf", async (req, res) => {
+    try {
+      const analysis = req.body?.analysis;
+      const editedBrief = req.body?.editedBrief;
+
+      if (!analysis || typeof analysis !== "object" || !editedBrief || typeof editedBrief !== "object") {
+        res.status(400).json({
+          error: "Valid analysis and editedBrief objects are required to export PDF.",
+        });
+        return;
+      }
+
+      const mode = analysis.mode === "demo" ? "demo" : "live-ai";
+      const originalInput =
+        typeof analysis.originalInput === "string" ? analysis.originalInput : "";
+
+      const outcome = validateAndVerifyAnalysis(analysis, originalInput, mode, analysis.notice);
+      if (!outcome.schemaValid || !outcome.analysis) {
+        res.status(422).json({
+          error: "Analysis payload failed validation before PDF export.",
+          details: outcome.errors,
+        });
+        return;
+      }
+
+      // Preserve user's edited checklist completion state, custom items, and question answers
+      const mergedAnalysis = {
+        ...outcome.analysis,
+        deliverables: Array.isArray(analysis.deliverables)
+          ? analysis.deliverables
+          : outcome.analysis.deliverables,
+        clientQuestions: Array.isArray(analysis.clientQuestions)
+          ? analysis.clientQuestions
+          : outcome.analysis.clientQuestions,
+      };
+
+      const pdfBuffer = await generateProjectReportPdf(mergedAnalysis, editedBrief);
+      const rawTitle = String(editedBrief.projectTitle || mergedAnalysis.projectTitle || "project-brief");
+      const slug = rawTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 60);
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="briefready-${slug || "report"}.pdf"`
+      );
+      res.setHeader("Content-Length", String(pdfBuffer.length));
+      res.send(pdfBuffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to generate PDF report.";
+      res.status(500).json({ error: `PDF generation failed: ${msg}` });
+    }
   });
 
   // Serve Vite dev middleware in development or static dist/ in production
