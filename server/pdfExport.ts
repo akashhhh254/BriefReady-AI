@@ -1,10 +1,15 @@
 import PDFDocument from "pdfkit";
-import type { AnalysisResult, FinalBriefSections } from "../src/shared/types.ts";
+import type {
+  AnalysisResult,
+  FinalBriefSections,
+  WorkspacePreferences,
+} from "../src/shared/types.ts";
 
 const COLORS = {
-  navy: "#0F172A",
-  blue: "#1D4ED8",
-  blueLight: "#EFF6FF",
+  navy: "#1E3A8A",
+  blue: "#2563EB",
+  blueSoft: "#EFF6FF",
+  blueBorder: "#BFDBFE",
   slate900: "#0F172A",
   slate700: "#334155",
   slate500: "#64748B",
@@ -12,17 +17,14 @@ const COLORS = {
   slate100: "#F1F5F9",
   slate50: "#F8FAFC",
   emerald: "#047857",
-  emeraldBg: "#ECFDF5",
   amber: "#B45309",
-  amberBg: "#FFFBEB",
   rose: "#BE123C",
-  roseBg: "#FFF1F2",
   white: "#FFFFFF",
 };
 
 const PAGE_MARGIN = 50;
-const CONTENT_WIDTH = 595.28 - PAGE_MARGIN * 2; // A4 width = 595.28pt
-const PAGE_BOTTOM_LIMIT = 841.89 - 62; // Leave room for footer
+const CONTENT_WIDTH = 595.28 - PAGE_MARGIN * 2;
+const PAGE_BOTTOM_LIMIT = 841.89 - 62;
 
 function ensureSpace(doc: PDFKit.PDFDocument, neededHeight: number): void {
   if (doc.y + neededHeight > PAGE_BOTTOM_LIMIT) {
@@ -44,8 +46,8 @@ function drawSectionHeading(
     .text(kicker.toUpperCase(), PAGE_MARGIN, doc.y, { width: CONTENT_WIDTH });
   doc
     .font("Helvetica-Bold")
-    .fontSize(17)
-    .fillColor(COLORS.navy)
+    .fontSize(16)
+    .fillColor(COLORS.slate900)
     .text(title, PAGE_MARGIN, doc.y + 3, { width: CONTENT_WIDTH });
   const ruleY = doc.y + 6;
   doc
@@ -54,17 +56,17 @@ function drawSectionHeading(
     .lineWidth(1)
     .strokeColor(COLORS.slate200)
     .stroke();
-  doc.y = ruleY + 14;
+  doc.y = ruleY + 13;
 }
 
 function drawSubHeading(doc: PDFKit.PDFDocument, title: string): void {
-  ensureSpace(doc, 32);
+  ensureSpace(doc, 30);
   doc
     .font("Helvetica-Bold")
-    .fontSize(11.5)
+    .fontSize(11)
     .fillColor(COLORS.navy)
     .text(title, PAGE_MARGIN, doc.y, { width: CONTENT_WIDTH });
-  doc.y += 6;
+  doc.y += 5;
 }
 
 function drawBodyParagraph(
@@ -78,20 +80,19 @@ function drawBodyParagraph(
   ensureSpace(doc, Math.min(h + 10, 120));
   doc
     .font("Helvetica")
-    .fontSize(10)
+    .fontSize(9.8)
     .fillColor(color)
     .text(clean, PAGE_MARGIN, doc.y, { width: CONTENT_WIDTH, lineGap: 2 });
   doc.y += 8;
 }
 
 function drawBulletList(doc: PDFKit.PDFDocument, items: string[]): void {
-  if (!items || items.length === 0) {
+  const cleanItems = (items || []).map((i) => i.trim()).filter(Boolean);
+  if (cleanItems.length === 0) {
     drawBodyParagraph(doc, "None recorded.", COLORS.slate500);
     return;
   }
-  for (const raw of items) {
-    const item = raw.trim();
-    if (!item) continue;
+  for (const item of cleanItems) {
     const h = doc.heightOfString(item, { width: CONTENT_WIDTH - 14, lineGap: 2 });
     ensureSpace(doc, Math.min(h + 8, 90));
     const currentY = doc.y;
@@ -108,7 +109,7 @@ function drawBulletList(doc: PDFKit.PDFDocument, items: string[]): void {
         width: CONTENT_WIDTH - 14,
         lineGap: 2,
       });
-    doc.y += 5;
+    doc.y += 4;
   }
   doc.y += 4;
 }
@@ -120,7 +121,7 @@ function drawKeyValueRow(
 ): void {
   let maxH = 16;
   for (const col of cols) {
-    doc.font(col.bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.8);
+    doc.font(col.bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.7);
     const h = doc.heightOfString(col.text || "—", {
       width: col.width - 10,
       lineGap: 1.5,
@@ -148,7 +149,7 @@ function drawKeyValueRow(
   for (const col of cols) {
     doc
       .font(col.bold ? "Helvetica-Bold" : "Helvetica")
-      .fontSize(8.8)
+      .fontSize(8.7)
       .fillColor(col.color || COLORS.slate700)
       .text(col.text || "—", x + 5, startY + 6, {
         width: col.width - 10,
@@ -173,13 +174,13 @@ function drawHorizontalBar(
     .font("Helvetica-Bold")
     .fontSize(9)
     .fillColor(COLORS.slate900)
-    .text(label, PAGE_MARGIN, y, { width: 280 });
+    .text(label, PAGE_MARGIN, y, { width: 300 });
   doc
     .font("Helvetica")
     .fontSize(9)
     .fillColor(COLORS.slate700)
-    .text(valueText, PAGE_MARGIN + 290, y, {
-      width: CONTENT_WIDTH - 290,
+    .text(valueText, PAGE_MARGIN + 310, y, {
+      width: CONTENT_WIDTH - 310,
       align: "right",
     });
 
@@ -202,7 +203,8 @@ function drawHorizontalBar(
 
 export async function generateProjectReportPdf(
   analysis: AnalysisResult,
-  editedBrief: FinalBriefSections
+  editedBrief: FinalBriefSections,
+  preferences?: Partial<WorkspacePreferences>
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
@@ -211,7 +213,7 @@ export async function generateProjectReportPdf(
       bufferPages: true,
       info: {
         Title: `${editedBrief.projectTitle || analysis.projectTitle} — BriefReady Report`,
-        Author: "BriefReady",
+        Author: preferences?.preparedBy?.trim() || "BriefReady",
         Subject: "Project Requirement Clarification & Brief Analysis",
       },
     });
@@ -227,18 +229,27 @@ export async function generateProjectReportPdf(
       month: "long",
       day: "numeric",
     });
+    const preparedBy = preferences?.preparedBy?.trim() || "";
+    const orgName = preferences?.organizationName?.trim() || "";
+    const includeEvidence = preferences?.includeEvidenceInPdf !== false;
 
     const confirmed = analysis.requirements.filter((r) => r.category === "confirmed");
     const unclear = analysis.requirements.filter((r) => r.category === "unclear");
     const missing = analysis.requirements.filter((r) => r.category === "missing");
     const totalReqs = analysis.requirements.length;
+    const pct = (n: number) => (totalReqs === 0 ? 0 : Math.round((n / totalReqs) * 100));
 
     // =========================================================================
-    // PAGE 1: COVER PAGE
+    // 1. COVER PAGE (LIGHT EXECUTIVE DESIGN)
     // =========================================================================
-    doc.rect(0, 0, 595.28, 175).fillColor(COLORS.navy).fill();
+    doc.rect(0, 0, 595.28, 160).fillColor(COLORS.blueSoft).fill();
+    doc
+      .moveTo(0, 160)
+      .lineTo(595.28, 160)
+      .lineWidth(1.5)
+      .strokeColor(COLORS.blueBorder)
+      .stroke();
 
-    // Brand Mark in Cover
     doc.roundedRect(PAGE_MARGIN, 46, 28, 28, 6).fillColor(COLORS.blue).fill();
     doc
       .font("Helvetica-Bold")
@@ -248,26 +259,26 @@ export async function generateProjectReportPdf(
 
     doc
       .font("Helvetica-Bold")
-      .fontSize(18)
-      .fillColor(COLORS.white)
-      .text("BriefReady", PAGE_MARGIN + 38, 51);
+      .fontSize(19)
+      .fillColor(COLORS.navy)
+      .text("BriefReady", PAGE_MARGIN + 38, 50);
 
     doc
-      .font("Helvetica")
-      .fontSize(9.5)
-      .fillColor("#93C5FD")
+      .font("Helvetica-Bold")
+      .fontSize(9)
+      .fillColor(COLORS.blue)
       .text(
-        "AI-POWERED PROJECT BRIEF REVIEW & REQUIREMENT CLARIFICATION",
+        "PROJECT REQUIREMENT CLARIFICATION & BRIEF REPORT",
         PAGE_MARGIN,
-        104,
+        106,
         { width: CONTENT_WIDTH }
       );
 
-    doc.y = 220;
+    doc.y = 206;
     doc
       .font("Helvetica-Bold")
-      .fontSize(26)
-      .fillColor(COLORS.navy)
+      .fontSize(25)
+      .fillColor(COLORS.slate900)
       .text(projectTitle, PAGE_MARGIN, doc.y, {
         width: CONTENT_WIDTH,
         lineGap: 4,
@@ -276,23 +287,37 @@ export async function generateProjectReportPdf(
     doc.y += 10;
     doc
       .font("Helvetica")
-      .fontSize(12)
+      .fontSize(11.5)
       .fillColor(COLORS.slate500)
       .text(
-        "Comprehensive Requirement Triage, Evidence Verification, Risk Assessment & Actionable Project Brief",
+        "Validated Requirement Triage, Evidence Verification, Risk Matrix, Clarification Questions & Final Brief",
         PAGE_MARGIN,
         doc.y,
         { width: CONTENT_WIDTH, lineGap: 3 }
       );
 
-    // Cover Summary Box
-    const boxY = Math.max(doc.y + 30, 380);
+    if (preparedBy || orgName) {
+      doc.y += 14;
+      const authorLine = [
+        preparedBy ? `Prepared by ${preparedBy}` : "",
+        orgName ? orgName : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(10)
+        .fillColor(COLORS.navy)
+        .text(authorLine, PAGE_MARGIN, doc.y, { width: CONTENT_WIDTH });
+    }
+
+    const boxY = Math.max(doc.y + 28, 370);
     doc
-      .roundedRect(PAGE_MARGIN, boxY, CONTENT_WIDTH, 165, 8)
+      .roundedRect(PAGE_MARGIN, boxY, CONTENT_WIDTH, 168, 8)
       .fillColor(COLORS.slate50)
       .fill();
     doc
-      .roundedRect(PAGE_MARGIN, boxY, CONTENT_WIDTH, 165, 8)
+      .roundedRect(PAGE_MARGIN, boxY, CONTENT_WIDTH, 168, 8)
       .lineWidth(1)
       .strokeColor(COLORS.slate200)
       .stroke();
@@ -303,7 +328,7 @@ export async function generateProjectReportPdf(
       y: number,
       label: string,
       val: string,
-      valColor = COLORS.navy
+      valColor = COLORS.slate900
     ) => {
       doc
         .font("Helvetica")
@@ -312,7 +337,7 @@ export async function generateProjectReportPdf(
         .text(label, x, y, { width: colW - 24 });
       doc
         .font("Helvetica-Bold")
-        .fontSize(13)
+        .fontSize(12.5)
         .fillColor(valColor)
         .text(val, x, y + 13, { width: colW - 24 });
     };
@@ -322,14 +347,14 @@ export async function generateProjectReportPdf(
       PAGE_MARGIN + colW + 10,
       boxY + 18,
       "Analysis Mode",
-      analysis.mode === "demo" ? "Sample Demo Mode" : "Live AI Verified",
+      analysis.mode === "demo" ? "Demo Mode (Sample Data)" : "Live AI Verified",
       analysis.mode === "demo" ? COLORS.amber : COLORS.blue
     );
 
     drawCoverStat(
       PAGE_MARGIN + 18,
       boxY + 68,
-      "Indicative Project Health Score",
+      "Project Health Score (Indicative)",
       `${analysis.healthScore.score} / 100`,
       analysis.healthScore.score >= 70
         ? COLORS.emerald
@@ -347,33 +372,32 @@ export async function generateProjectReportPdf(
     drawCoverStat(
       PAGE_MARGIN + 18,
       boxY + 118,
-      "Requirements Breakdown",
-      `${totalReqs} Total  (${confirmed.length} Confirmed · ${unclear.length} Unclear · ${missing.length} Missing)`
+      "Requirements Triage",
+      `${totalReqs} Total (${confirmed.length} Confirmed · ${unclear.length} Unclear · ${missing.length} Missing)`
     );
 
-    // Cover Footer Disclaimer
     doc
       .font("Helvetica")
       .fontSize(8.5)
       .fillColor(COLORS.slate500)
       .text(
-        "Notice: Confirmed requirements are verified verbatim against the original client request. Health score and recommendations represent an indicative AI assessment and do not replace formal client sign-off.",
+        "Notice: Confirmed requirements are verified verbatim against the original client request. Indicative AI scores and recommendations are separated from client-confirmed facts.",
         PAGE_MARGIN,
-        740,
+        742,
         { width: CONTENT_WIDTH, lineGap: 2 }
       );
 
     // =========================================================================
-    // PAGE 2: EXECUTIVE SUMMARY
+    // 2. EXECUTIVE SUMMARY, 3. PROJECT OVERVIEW, 4. PROJECT HEALTH SCORE
     // =========================================================================
     doc.addPage();
     doc.y = 66;
-    drawSectionHeading(doc, "Page 2 · Executive Summary", "Executive Summary & Clarity Score");
+    drawSectionHeading(doc, "Sections 02–04", "Executive Summary, Overview & Health Score");
 
-    drawSubHeading(doc, "Executive Summary");
+    drawSubHeading(doc, "02. Executive Summary");
     drawBodyParagraph(doc, editedBrief.executiveSummary || analysis.summary);
 
-    drawSubHeading(doc, "Project Overview");
+    drawSubHeading(doc, "03. Project Overview");
     drawBodyParagraph(doc, editedBrief.overview);
 
     drawSubHeading(doc, "Project Objectives");
@@ -381,7 +405,7 @@ export async function generateProjectReportPdf(
 
     drawSubHeading(
       doc,
-      `Project Health Score: ${analysis.healthScore.score} / 100 (Indicative AI Assessment)`
+      `04. Project Health Score: ${analysis.healthScore.score} / 100 (Indicative AI Assessment)`
     );
     drawBodyParagraph(doc, analysis.healthScore.interpretation);
 
@@ -402,162 +426,17 @@ export async function generateProjectReportPdf(
     drawBodyParagraph(doc, `"${analysis.originalInput}"`, COLORS.slate700);
 
     // =========================================================================
-    // PAGE 3: REQUIREMENT ANALYSIS
+    // 5. REQUIREMENT ANALYSIS & 6-8. CONFIRMED / UNCLEAR / MISSING
     // =========================================================================
     doc.addPage();
     doc.y = 66;
     drawSectionHeading(
       doc,
-      "Page 3 · Requirement Analysis",
-      "Confirmed, Unclear & Missing Requirements"
+      "Sections 05–08",
+      "Requirement Analysis & Classification"
     );
 
-    const renderReqSection = (
-      heading: string,
-      items: typeof analysis.requirements,
-      badgeColor: string
-    ) => {
-      drawSubHeading(doc, `${heading} (${items.length})`);
-      if (items.length === 0) {
-        drawBodyParagraph(doc, "No items in this category.", COLORS.slate500);
-        return;
-      }
-      drawKeyValueRow(
-        doc,
-        [
-          { text: "Requirement", width: 130, bold: true, color: COLORS.navy },
-          { text: "Details & Rationale", width: 215, bold: true, color: COLORS.navy },
-          { text: "Evidence / Risk", width: CONTENT_WIDTH - 345, bold: true, color: COLORS.navy },
-        ],
-        COLORS.slate100
-      );
-      for (const req of items) {
-        drawKeyValueRow(doc, [
-          { text: req.name, width: 130, bold: true, color: badgeColor },
-          {
-            text: `${req.description}\nReason: ${req.reason}`,
-            width: 215,
-          },
-          {
-            text: req.evidence
-              ? `Quote: "${req.evidence}"\nPriority: ${req.priority} · Risk: ${req.riskLevel}`
-              : `No source quote\nPriority: ${req.priority} · Risk: ${req.riskLevel}`,
-            width: CONTENT_WIDTH - 345,
-          },
-        ]);
-      }
-      doc.y += 12;
-    };
-
-    renderReqSection("A. Confirmed Requirements", confirmed, COLORS.emerald);
-    renderReqSection("B. Unclear & Conflicting Requirements", unclear, COLORS.amber);
-    renderReqSection("C. Missing Requirements", missing, COLORS.rose);
-
-    // =========================================================================
-    // PAGE 4: CONFIDENCE AND EVIDENCE
-    // =========================================================================
-    doc.addPage();
-    doc.y = 66;
-    drawSectionHeading(
-      doc,
-      "Page 4 · Confidence & Evidence",
-      "Verbatim Source Verification Ledger"
-    );
-    drawBodyParagraph(
-      doc,
-      `Verified verbatim evidence quotes: ${analysis.validationReport.verifiedEvidenceCount}. Auto-downgraded unverified claims: ${analysis.validationReport.downgradedCount}.`
-    );
-
-    drawKeyValueRow(
-      doc,
-      [
-        { text: "Requirement", width: 120, bold: true, color: COLORS.navy },
-        { text: "Class / Conf.", width: 90, bold: true, color: COLORS.navy },
-        { text: "Validation", width: 85, bold: true, color: COLORS.navy },
-        { text: "Original Source Sentence", width: CONTENT_WIDTH - 295, bold: true, color: COLORS.navy },
-      ],
-      COLORS.slate100
-    );
-
-    for (const req of analysis.requirements) {
-      const statusText = req.evidenceVerified ? "Verified" : "No quote";
-      const statusColor = req.evidenceVerified ? COLORS.emerald : COLORS.slate500;
-      drawKeyValueRow(doc, [
-        { text: req.name, width: 120, bold: true },
-        {
-          text: `${req.category.toUpperCase()}\n${req.confidence} conf.`,
-          width: 90,
-        },
-        { text: statusText, width: 85, bold: true, color: statusColor },
-        {
-          text: req.evidence
-            ? `"${req.evidence}"`
-            : req.category === "missing"
-              ? "Missing from request"
-              : "No verbatim quote",
-          width: CONTENT_WIDTH - 295,
-        },
-      ]);
-    }
-
-    // =========================================================================
-    // PAGE 5: RISK ASSESSMENT
-    // =========================================================================
-    doc.addPage();
-    doc.y = 66;
-    drawSectionHeading(doc, "Page 5 · Risk Assessment", "Identified Scope & Delivery Risks");
-
-    drawKeyValueRow(
-      doc,
-      [
-        { text: "Risk & Priority", width: 130, bold: true, color: COLORS.navy },
-        { text: "Explanation & Impact", width: 205, bold: true, color: COLORS.navy },
-        { text: "Suggested Resolution", width: CONTENT_WIDTH - 335, bold: true, color: COLORS.navy },
-      ],
-      COLORS.slate100
-    );
-
-    for (const risk of analysis.risks) {
-      const pColor =
-        risk.priority === "high"
-          ? COLORS.rose
-          : risk.priority === "medium"
-            ? COLORS.amber
-            : COLORS.slate700;
-      drawKeyValueRow(doc, [
-        {
-          text: `${risk.title}\n[${risk.priority.toUpperCase()} PRIORITY]`,
-          width: 130,
-          bold: true,
-          color: pColor,
-        },
-        {
-          text: `${risk.explanation}\nImpact: ${risk.impact}`,
-          width: 205,
-        },
-        { text: risk.suggestedResolution, width: CONTENT_WIDTH - 335 },
-      ]);
-    }
-
-    if (editedBrief.riskAssessment.length > 0) {
-      doc.y += 14;
-      drawSubHeading(doc, "Edited Brief Risk Notes");
-      drawBulletList(doc, editedBrief.riskAssessment);
-    }
-
-    // =========================================================================
-    // PAGE 6: PROJECT INSIGHTS
-    // =========================================================================
-    doc.addPage();
-    doc.y = 66;
-    drawSectionHeading(
-      doc,
-      "Page 6 · Project Insights",
-      "Coverage Charts, Complexity & AI Recommendations"
-    );
-
-    drawSubHeading(doc, "Requirement Coverage Distribution");
-    const pct = (n: number) => (totalReqs === 0 ? 0 : Math.round((n / totalReqs) * 100));
+    drawSubHeading(doc, "05. Requirement Coverage Overview");
     drawHorizontalBar(
       doc,
       "Confirmed Requirements",
@@ -579,9 +458,171 @@ export async function generateProjectReportPdf(
       pct(missing.length),
       COLORS.rose
     );
+    doc.y += 6;
 
-    doc.y += 8;
-    drawSubHeading(doc, "Risk & Priority Matrix Distribution");
+    const renderReqSection = (
+      heading: string,
+      items: typeof analysis.requirements,
+      badgeColor: string
+    ) => {
+      drawSubHeading(doc, `${heading} (${items.length})`);
+      if (items.length === 0) {
+        drawBodyParagraph(doc, "No items in this category.", COLORS.slate500);
+        return;
+      }
+      drawKeyValueRow(
+        doc,
+        [
+          { text: "Requirement", width: 130, bold: true, color: COLORS.navy },
+          { text: "Description & Explanation", width: 215, bold: true, color: COLORS.navy },
+          { text: "Evidence / Priority", width: CONTENT_WIDTH - 345, bold: true, color: COLORS.navy },
+        ],
+        COLORS.slate100
+      );
+      for (const req of items) {
+        drawKeyValueRow(doc, [
+          { text: req.name, width: 130, bold: true, color: badgeColor },
+          {
+            text: `${req.description}\nExplanation: ${req.reason}`,
+            width: 215,
+          },
+          {
+            text:
+              includeEvidence && req.evidence
+                ? `Quote: "${req.evidence}"\nPriority: ${req.priority} · Risk: ${req.riskLevel}`
+                : `No source quote\nPriority: ${req.priority} · Risk: ${req.riskLevel}`,
+            width: CONTENT_WIDTH - 345,
+          },
+        ]);
+      }
+      doc.y += 10;
+    };
+
+    renderReqSection("06. Confirmed Requirements", confirmed, COLORS.emerald);
+    renderReqSection("07. Unclear & Conflicting Requirements", unclear, COLORS.amber);
+    renderReqSection("08. Missing Requirements", missing, COLORS.rose);
+
+    // =========================================================================
+    // 9. EVIDENCE VERIFICATION & 10. CONFIDENCE ANALYSIS
+    // =========================================================================
+    doc.addPage();
+    doc.y = 66;
+    drawSectionHeading(
+      doc,
+      "Sections 09–10",
+      "Evidence Verification & Confidence Analysis"
+    );
+
+    const highConf = analysis.requirements.filter((r) => r.confidence === "high").length;
+    const medConf = analysis.requirements.filter((r) => r.confidence === "medium").length;
+    const lowConf = analysis.requirements.filter((r) => r.confidence === "low").length;
+
+    drawSubHeading(doc, "10. Confidence Distribution");
+    drawHorizontalBar(
+      doc,
+      "High Confidence Requirements",
+      `${highConf} (${pct(highConf)}%)`,
+      pct(highConf),
+      COLORS.emerald
+    );
+    drawHorizontalBar(
+      doc,
+      "Medium Confidence Requirements",
+      `${medConf} (${pct(medConf)}%)`,
+      pct(medConf),
+      COLORS.blue
+    );
+    drawHorizontalBar(
+      doc,
+      "Low Confidence Requirements",
+      `${lowConf} (${pct(lowConf)}%)`,
+      pct(lowConf),
+      COLORS.amber
+    );
+
+    doc.y += 6;
+    drawSubHeading(doc, "09. Verbatim Evidence Verification Ledger");
+    drawBodyParagraph(
+      doc,
+      `Verified verbatim quotes: ${analysis.validationReport.verifiedEvidenceCount}. Auto-downgraded unverified claims: ${analysis.validationReport.downgradedCount}.`
+    );
+
+    drawKeyValueRow(
+      doc,
+      [
+        { text: "Requirement", width: 120, bold: true, color: COLORS.navy },
+        { text: "Class / Conf.", width: 90, bold: true, color: COLORS.navy },
+        { text: "Validation", width: 85, bold: true, color: COLORS.navy },
+        { text: "Original Source Sentence", width: CONTENT_WIDTH - 295, bold: true, color: COLORS.navy },
+      ],
+      COLORS.slate100
+    );
+
+    for (const req of analysis.requirements) {
+      drawKeyValueRow(doc, [
+        { text: req.name, width: 120, bold: true },
+        { text: `${req.category.toUpperCase()}\n${req.confidence} conf.`, width: 90 },
+        {
+          text: req.evidenceVerified ? "Verified" : "No quote",
+          width: 85,
+          bold: true,
+          color: req.evidenceVerified ? COLORS.emerald : COLORS.slate500,
+        },
+        {
+          text:
+            includeEvidence && req.evidence
+              ? `"${req.evidence}"`
+              : req.category === "missing"
+                ? "Missing from client request"
+                : "No verbatim quote",
+          width: CONTENT_WIDTH - 295,
+        },
+      ]);
+    }
+
+    // =========================================================================
+    // 11. RISK ASSESSMENT, 12. PRIORITY MATRIX, 13. AI RECOMMENDATIONS
+    // =========================================================================
+    doc.addPage();
+    doc.y = 66;
+    drawSectionHeading(
+      doc,
+      "Sections 11–13",
+      "Risk Assessment, Priority Matrix & AI Recommendations"
+    );
+
+    drawSubHeading(doc, "11. Risk Assessment");
+    drawKeyValueRow(
+      doc,
+      [
+        { text: "Risk & Priority", width: 130, bold: true, color: COLORS.navy },
+        { text: "Description & Impact", width: 205, bold: true, color: COLORS.navy },
+        { text: "Suggested Resolution", width: CONTENT_WIDTH - 335, bold: true, color: COLORS.navy },
+      ],
+      COLORS.slate100
+    );
+
+    for (const risk of analysis.risks) {
+      const pColor =
+        risk.priority === "high"
+          ? COLORS.rose
+          : risk.priority === "medium"
+            ? COLORS.amber
+            : COLORS.slate700;
+      drawKeyValueRow(doc, [
+        {
+          text: `${risk.title}\n[${risk.priority.toUpperCase()} PRIORITY]`,
+          width: 130,
+          bold: true,
+          color: pColor,
+        },
+        { text: `${risk.explanation}\nImpact: ${risk.impact}`, width: 205 },
+        { text: risk.suggestedResolution, width: CONTENT_WIDTH - 335 },
+      ]);
+    }
+
+    doc.y += 12;
+    drawSubHeading(doc, "12. Priority Matrix Distribution & Complexity");
     const highItems = analysis.requirements.filter((r) => r.priority === "high").length;
     const medItems = analysis.requirements.filter((r) => r.priority === "medium").length;
     const lowItems = analysis.requirements.filter((r) => r.priority === "low").length;
@@ -608,23 +649,24 @@ export async function generateProjectReportPdf(
       COLORS.blue
     );
 
-    doc.y += 8;
-    drawSubHeading(doc, `Project Complexity Classification: ${analysis.complexity.level}`);
-    drawBodyParagraph(doc, analysis.complexity.summary);
-    drawBulletList(doc, analysis.complexity.factors);
+    doc.y += 4;
+    drawBodyParagraph(
+      doc,
+      `Complexity Classification: ${analysis.complexity.level} — ${analysis.complexity.summary}`
+    );
 
-    drawSubHeading(doc, "Actionable AI Recommendations (Advisory)");
+    drawSubHeading(doc, "13. AI Recommendations (Advisory)");
     drawBulletList(doc, editedBrief.aiRecommendations);
 
     // =========================================================================
-    // PAGE 7: CLIENT CLARIFICATION QUESTIONS
+    // 14. CLIENT CLARIFICATION QUESTIONS
     // =========================================================================
     doc.addPage();
     doc.y = 66;
     drawSectionHeading(
       doc,
-      "Page 7 · Client Clarification Questions",
-      "Prioritized Discovery Questions"
+      "Section 14",
+      "Client Clarification Questions"
     );
 
     drawKeyValueRow(
@@ -652,30 +694,28 @@ export async function generateProjectReportPdf(
         { text: String(idx + 1).padStart(2, "0"), width: 28, bold: true },
         { text: q.priority.toUpperCase(), width: 65, bold: true, color: pColor },
         { text: `${q.question}${answerPart}`, width: 235 },
-        {
-          text: `${q.relatedRequirement}\n${q.reason}`,
-          width: CONTENT_WIDTH - 328,
-        },
+        { text: `${q.relatedRequirement}\n${q.reason}`, width: CONTENT_WIDTH - 328 },
       ]);
     });
 
     // =========================================================================
-    // PAGE 8: DELIVERABLES & FINAL BRIEF
+    // 15. DELIVERABLES CHECKLIST, 16. FINAL PROJECT BRIEF, 17. CONCLUSION
     // =========================================================================
     doc.addPage();
     doc.y = 66;
     drawSectionHeading(
       doc,
-      "Page 8 · Deliverables & Final Brief",
-      "Deliverables Checklist, Specifications & Next Steps"
+      "Sections 15–17",
+      "Deliverables Checklist, Final Brief & Next Steps"
     );
 
     const completedCount = analysis.deliverables.filter((d) => d.completed).length;
     const totalDel = analysis.deliverables.length;
     const delPct = totalDel === 0 ? 0 : Math.round((completedCount / totalDel) * 100);
+    drawSubHeading(doc, "15. Deliverables Checklist");
     drawHorizontalBar(
       doc,
-      "Deliverables Checklist Completion",
+      "Deliverables Completion",
       `${completedCount}/${totalDel} (${delPct}%)`,
       delPct,
       COLORS.blue
@@ -705,7 +745,7 @@ export async function generateProjectReportPdf(
     }
 
     doc.y += 14;
-    drawSubHeading(doc, "Functional Requirements");
+    drawSubHeading(doc, "16. Final Project Brief — Functional Requirements");
     drawBulletList(doc, editedBrief.functionalRequirements);
 
     drawSubHeading(doc, "Non-Functional Requirements (Supported or Proposed)");
@@ -714,7 +754,7 @@ export async function generateProjectReportPdf(
     drawSubHeading(doc, "Technical Considerations (Facts vs. Suggestions)");
     drawBulletList(doc, editedBrief.technicalConsiderations);
 
-    drawSubHeading(doc, "Next Steps");
+    drawSubHeading(doc, "17. Conclusion & Next Steps");
     drawBulletList(doc, editedBrief.nextSteps);
 
     // =========================================================================
@@ -727,7 +767,6 @@ export async function generateProjectReportPdf(
       doc.switchToPage(i);
       const savedY = doc.y;
 
-      // Top Header
       doc
         .font("Helvetica-Bold")
         .fontSize(8.5)
@@ -749,7 +788,6 @@ export async function generateProjectReportPdf(
         .strokeColor(COLORS.slate200)
         .stroke();
 
-      // Bottom Footer
       doc
         .moveTo(PAGE_MARGIN, 800)
         .lineTo(PAGE_MARGIN + CONTENT_WIDTH, 800)
@@ -760,9 +798,12 @@ export async function generateProjectReportPdf(
         .font("Helvetica")
         .fontSize(8)
         .fillColor(COLORS.slate500)
-        .text(`Generated ${generatedDate} · Confidential Project Brief`, PAGE_MARGIN, 808, {
-          lineBreak: false,
-        });
+        .text(
+          `${orgName ? `${orgName} · ` : ""}Generated ${generatedDate}`,
+          PAGE_MARGIN,
+          808,
+          { lineBreak: false }
+        );
       doc
         .font("Helvetica-Bold")
         .fontSize(8)

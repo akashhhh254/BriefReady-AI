@@ -20,6 +20,8 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+// Compact schema: derived lists (confirmed/unclear/missing/deliverables/risks/recs/questions)
+// are constructed deterministically from verified items in validation.ts to keep AI latency fast.
 const ANALYSIS_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -179,15 +181,9 @@ const ANALYSIS_RESPONSE_SCHEMA = {
         executiveSummary: { type: Type.STRING },
         overview: { type: Type.STRING },
         objectives: { type: Type.ARRAY, items: { type: Type.STRING } },
-        confirmedRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
-        unclearRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
-        missingRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
         functionalRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
         nonFunctionalRequirements: { type: Type.ARRAY, items: { type: Type.STRING } },
-        expectedDeliverables: { type: Type.ARRAY, items: { type: Type.STRING } },
         technicalConsiderations: { type: Type.ARRAY, items: { type: Type.STRING } },
-        riskAssessment: { type: Type.ARRAY, items: { type: Type.STRING } },
-        aiRecommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
         nextSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
       required: [
@@ -195,15 +191,9 @@ const ANALYSIS_RESPONSE_SCHEMA = {
         "executiveSummary",
         "overview",
         "objectives",
-        "confirmedRequirements",
-        "unclearRequirements",
-        "missingRequirements",
         "functionalRequirements",
         "nonFunctionalRequirements",
-        "expectedDeliverables",
         "technicalConsiderations",
-        "riskAssessment",
-        "aiRecommendations",
         "nextSteps",
       ],
     },
@@ -223,47 +213,55 @@ const ANALYSIS_RESPONSE_SCHEMA = {
 };
 
 const SYSTEM_INSTRUCTION = `You are BriefReady, a senior software architect and technical business analyst.
-Your job is to dissect raw client project requests into a validated, structured requirement analysis without EVER inventing facts, silently assuming details, or fabricating evidence.
+Dissect the client's project request into validated, concise structured JSON without inventing facts, making silent assumptions, or fabricating evidence. Keep every description, reason, and array item crisp (1-2 short sentences max; target 6-9 total requirements, 3-4 risks, 3-4 recommendations, 4-5 client questions, 4-6 deliverables).
 
 Strict Classification Rules:
 1. "confirmed": ONLY facts explicitly and unambiguously stated in the client's text.
-   - "evidence" MUST be an exact, character-for-character verbatim substring or sentence copied from the client's input text.
-   - "priority" should be "none". "riskLevel" is typically "low". "confidence" is "high".
-2. "unclear": Requirements mentioned in the text that are vague, subjective (e.g. "modern", "fast", "user-friendly", "good app", "as soon as possible"), underspecified, or mutually conflicting/contradictory.
+   - "evidence" MUST be an exact, character-for-character verbatim substring copied from the client's input text.
+   - "priority" = "none", "riskLevel" = "low", "confidence" = "high".
+2. "unclear": Mentioned requirements that are vague, subjective ("modern", "fast", "user-friendly", "good", "as soon as possible"), incomplete, or mutually conflicting.
    - "evidence" MUST be the exact verbatim substring from the client's text containing the vague or conflicting phrase.
-   - "reason" MUST explain the exact ambiguity, subjectivity, or contradiction.
-3. "missing": Essential project details NOT mentioned in the client's text that are required for architecture, estimation, or delivery (budget, deadline, payment methods, scale, user roles, platform, hosting, integrations).
-   - "evidence" MUST be an empty string "". NEVER fabricate evidence for missing items.
+   - "reason" MUST explain the ambiguity or contradiction.
+3. "missing": Essential details NOT mentioned in the client's text (budget, deadline, payment methods, catalog size, user roles, platform, hosting, integrations).
+   - "evidence" MUST be "". NEVER fabricate evidence for missing items.
 
-Health Score Rules:
-- Evaluate 0-100 across 6 dimensions: Requirement Completeness, Scope Clarity, Deadline Clarity, Budget Clarity, Deliverable Clarity, Technical Specification Completeness.
-- Be honest and conservative when requests are vague or omit budget/deadlines.
+Health Score:
+- Score 0-100 across 6 dimensions: Requirement Completeness, Scope Clarity, Deadline Clarity, Budget Clarity, Deliverable Clarity, Technical Specification Completeness.
 
-Risk Analysis & AI Recommendations Rules:
-- Identify real risks grounded in missing/unclear items (never generic filler).
-- Recommendations must be actionable next steps for discovery—never disguise AI suggestions as confirmed client requirements.
-- In finalBrief.nonFunctionalRequirements and finalBrief.technicalConsiderations, prefix AI suggestions with "[Proposed]" or "[Suggestion]" and verified client facts with "[Fact]" or "[Confirmed]".
+Risks & Recommendations:
+- Ground risks and actionable discovery recommendations strictly in observed gaps.
+- In finalBrief.nonFunctionalRequirements and finalBrief.technicalConsiderations, prefix AI suggestions with "[Proposed]" and verified facts with "[Confirmed]".
 
-Complexity Rules:
-- Classify strictly as "Basic", "Intermediate", or "Advanced" and list concrete technical/scope factors.
+Complexity: "Basic", "Intermediate", or "Advanced" with 3 concise factors.
+Client Questions: Focused, non-duplicate questions ranked "high", "medium", or "low".
+Deliverables: Concrete deliverables with "completed": false.`;
 
-Client Questions & Deliverables Rules:
-- Generate focused, non-duplicate clarification questions ranked by impact ("high", "medium", "low").
-- List concrete expected deliverables with "completed": false.`;
+const FALLBACK_AI_MODEL = "gemini-3.5-flash-lite";
 
-async function callGeminiStructured(prompt: string): Promise<unknown> {
+async function callGeminiStructured(
+  model: string,
+  prompt: string,
+  timeoutMs: number
+): Promise<unknown> {
   const ai = getGeminiClient();
-  const response = await ai.models.generateContent({
-    model: AI_MODEL_NAME,
+  const isLite = model === FALLBACK_AI_MODEL;
+
+  const generatePromise = ai.models.generateContent({
+    model,
     contents: prompt,
     config: {
       systemInstruction: SYSTEM_INSTRUCTION,
       responseMimeType: "application/json",
       responseSchema: ANALYSIS_RESPONSE_SCHEMA,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      ...(isLite ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
     },
   });
 
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error(`MODEL_TIMEOUT_${timeoutMs}ms`)), timeoutMs)
+  );
+
+  const response = await Promise.race([generatePromise, timeoutPromise]);
   const text = (response.text ?? "").trim();
   if (!text) {
     throw new Error("The AI model returned an empty response.");
@@ -274,30 +272,34 @@ async function callGeminiStructured(prompt: string): Promise<unknown> {
 }
 
 export async function analyzeWithGemini(originalInput: string): Promise<AnalysisResult> {
-  const basePrompt = `Analyze the following client project request and return structured JSON matching the schema.
+  const basePrompt = `Analyze the following client project request and return concise structured JSON matching the schema.
 
 Original Client Request:
 """
 ${originalInput}
 """
 
-Remember:
-- Every "confirmed" and "unclear" requirement's "evidence" field MUST be an exact verbatim substring from the Original Client Request above.
-- Every "missing" requirement MUST have "evidence": "".
-- Detect any conflicting statements as "unclear" and generate a high-priority clarification question asking the client to resolve the contradiction.
-- Never present AI suggestions or proposed non-functional specs as confirmed client requirements.`;
+Rules:
+- Every "confirmed" and "unclear" item's "evidence" MUST be an exact verbatim substring from Original Client Request above.
+- Every "missing" item MUST have "evidence": "".
+- Detect conflicting asks as "unclear" and ask a high-priority clarification question.`;
+
+  const attempts: Array<{ model: string; timeoutMs: number; correction?: string }> = [
+    { model: AI_MODEL_NAME, timeoutMs: 20000 },
+    { model: FALLBACK_AI_MODEL, timeoutMs: 25000 },
+  ];
 
   let lastError: string | null = null;
   let retryFeedback = "";
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const prompt =
-      attempt === 0
-        ? basePrompt
-        : `${basePrompt}\n\nCORRECTION REQUIRED FROM PREVIOUS ATTEMPT:\n${retryFeedback}\nEnsure valid JSON and copy "evidence" strings character-for-character from the Original Client Request.`;
+  for (let i = 0; i < attempts.length; i++) {
+    const { model, timeoutMs } = attempts[i];
+    const prompt = retryFeedback
+      ? `${basePrompt}\n\nCORRECTION REQUIRED:\n${retryFeedback}\nReturn strictly valid JSON.`
+      : basePrompt;
 
     try {
-      const parsed = await callGeminiStructured(prompt);
+      const parsed = await callGeminiStructured(model, prompt, timeoutMs);
       const outcome = validateAndVerifyAnalysis(parsed, originalInput, "live-ai");
 
       if (!outcome.schemaValid || !outcome.analysis) {
@@ -306,16 +308,11 @@ Remember:
         continue;
       }
 
-      if (attempt === 0 && outcome.downgradedCount > 0) {
-        retryFeedback = `One or more "confirmed" items cited evidence not found verbatim in the client request (${outcome.warnings.join(" ")}). Either provide an exact verbatim quote from the input or classify the item as "unclear" or "missing".`;
-        continue;
-      }
-
       return outcome.analysis;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to parse AI output.";
       lastError = msg;
-      retryFeedback = `Previous output failed with error: ${msg}. Return strictly valid JSON.`;
+
       if (
         msg.includes("API_KEY_INVALID") ||
         msg.includes("PERMISSION_DENIED") ||
@@ -323,6 +320,11 @@ Remember:
         msg.includes("401")
       ) {
         throw err;
+      }
+
+      // If structured parse failed (not transient 503/timeout), include JSON feedback on fallback
+      if (!msg.includes("503") && !msg.includes("UNAVAILABLE") && !msg.includes("MODEL_TIMEOUT")) {
+        retryFeedback = `Previous output failed: ${msg}. Return strictly valid JSON.`;
       }
     }
   }

@@ -64,7 +64,7 @@ async function createServer() {
 
       const aiConfigured = isGeminiConfigured();
 
-      if (!aiConfigured) {
+      if (useDemo || !aiConfigured) {
         const isSampleInput =
           normalizeTextForMatch(input) === normalizeTextForMatch(SAMPLE_CLIENT_INPUT);
 
@@ -72,7 +72,7 @@ async function createServer() {
           const demo = buildDemoAnalysis(isSampleInput ? input : SAMPLE_CLIENT_INPUT);
           if (!isSampleInput && useDemo) {
             demo.notice =
-              "Demo Mode: GEMINI_API_KEY is not configured on the server. Showing the pre-built sample analysis (custom inputs require a live AI API key).";
+              "Demo Mode: Showing the pre-built sample analysis dataset (custom inputs run through live AI analysis).";
           }
           res.json(demo);
           return;
@@ -108,6 +108,20 @@ async function createServer() {
           error:
             "AI provider rate limit or quota reached. Please wait a moment and try again.",
           code: "AI_QUOTA_ERROR",
+          demoAvailable: true,
+        });
+        return;
+      }
+
+      if (
+        message.includes("UNAVAILABLE") ||
+        message.includes("503") ||
+        message.includes("MODEL_TIMEOUT")
+      ) {
+        res.status(503).json({
+          error:
+            "The AI model is temporarily busy. Please retry in a moment or click below to load Sample Demo Mode.",
+          code: "AI_TEMPORARILY_UNAVAILABLE",
           demoAvailable: true,
         });
         return;
@@ -162,6 +176,7 @@ async function createServer() {
     try {
       const analysis = req.body?.analysis;
       const editedBrief = req.body?.editedBrief;
+      const preferences = req.body?.preferences;
 
       if (!analysis || typeof analysis !== "object" || !editedBrief || typeof editedBrief !== "object") {
         res.status(400).json({
@@ -194,7 +209,11 @@ async function createServer() {
           : outcome.analysis.clientQuestions,
       };
 
-      const pdfBuffer = await generateProjectReportPdf(mergedAnalysis, editedBrief);
+      const pdfBuffer = await generateProjectReportPdf(
+        mergedAnalysis,
+        editedBrief,
+        preferences
+      );
       const rawTitle = String(editedBrief.projectTitle || mergedAnalysis.projectTitle || "project-brief");
       const slug = rawTitle
         .toLowerCase()

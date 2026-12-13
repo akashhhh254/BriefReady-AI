@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ArrowLeft, CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
 import { useBrief } from "../context/BriefContext";
 import {
   CategoryBadge,
@@ -99,62 +100,69 @@ export function EvidenceViewPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-white">
+          <h1 className="text-2xl font-display font-bold tracking-tight text-slate-900">
             Evidence Verification
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Every Confirmed requirement must match a verbatim quote inside the original
-            client request. Unverified claims are never marked Confirmed.
+          <p className="mt-1 text-sm text-slate-600">
+            Every Confirmed requirement must match a verbatim quote inside the original client
+            request. Unverified claims are never marked Confirmed.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleReverify}
-          disabled={verifying}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${verifying ? "animate-spin" : ""}`}
-            aria-hidden="true"
-          />
-          <span>{verifying ? "Verifying..." : "Verify Evidence Now"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link
+            to="/workspace/requirements"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Back to Requirements</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={handleReverify}
+            disabled={verifying}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${verifying ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <span>{verifying ? "Verifying..." : "Verify Evidence Now"}</span>
+          </button>
+        </div>
       </div>
 
       {verifyMessage && (
-        <div className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 flex items-center gap-2.5 text-sm text-emerald-900 dark:text-emerald-200">
-          <CheckCircle2
-            className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0"
-            aria-hidden="true"
-          />
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 flex items-center gap-2.5 text-sm text-emerald-900">
+          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
           <span>{verifyMessage}</span>
         </div>
       )}
 
       {/* Original Source Text */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <ShieldCheck className="w-4 h-4 text-blue-700" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-slate-900">
               Original Client Request (Highlighted Evidence)
             </h2>
           </div>
 
-          <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-4 text-xs text-slate-600">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded-sm bg-emerald-200 dark:bg-emerald-800 border border-emerald-300 dark:border-emerald-700 inline-block" />
+              <span className="w-3 h-3 rounded-sm bg-emerald-200 border border-emerald-300 inline-block" />
               Confirmed Evidence
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded-sm bg-amber-200 dark:bg-amber-800 border border-amber-300 dark:border-amber-700 inline-block" />
+              <span className="w-3 h-3 rounded-sm bg-amber-200 border border-amber-300 inline-block" />
               Unclear Evidence
             </span>
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm sm:text-base text-slate-800 leading-relaxed whitespace-pre-wrap">
           {segments.map((seg, i) => {
             if (seg.matchedReqs.length === 0) {
               return <React.Fragment key={i}>{seg.text}</React.Fragment>;
@@ -162,10 +170,10 @@ export function EvidenceViewPage() {
             const isSelected = seg.matchedReqs.some((r) => r.id === selectedReqId);
             const hasConfirmed = seg.matchedReqs.some((r) => r.category === "confirmed");
             const highlightStyle = isSelected
-              ? "bg-blue-200 dark:bg-blue-800 text-blue-950 dark:text-white ring-2 ring-blue-600"
+              ? "bg-blue-200 text-blue-950 ring-2 ring-blue-600"
               : hasConfirmed
-                ? "bg-emerald-100 dark:bg-emerald-900/70 text-emerald-950 dark:text-emerald-100 hover:bg-emerald-200 dark:hover:bg-emerald-800"
-                : "bg-amber-100 dark:bg-amber-900/70 text-amber-950 dark:text-amber-100 hover:bg-amber-200 dark:hover:bg-amber-800";
+                ? "bg-emerald-100 text-emerald-950 hover:bg-emerald-200"
+                : "bg-amber-100 text-amber-950 hover:bg-amber-200";
 
             return (
               <mark
@@ -183,7 +191,7 @@ export function EvidenceViewPage() {
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-lg">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
           {(["all", "confirmed", "unclear", "missing"] as const).map((cat) => (
             <button
               key={cat}
@@ -191,8 +199,8 @@ export function EvidenceViewPage() {
               onClick={() => setFilterCategory(cat)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md capitalize transition-colors cursor-pointer ${
                 filterCategory === cat
-                  ? "bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               {cat}
@@ -204,7 +212,7 @@ export function EvidenceViewPage() {
           <button
             type="button"
             onClick={() => setSelectedReqId(null)}
-            className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+            className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
           >
             Clear highlight selection
           </button>
@@ -212,8 +220,8 @@ export function EvidenceViewPage() {
       </div>
 
       {/* Requirement Evidence Ledger */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="divide-y divide-slate-200 dark:divide-slate-800">
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="divide-y divide-slate-200">
           {filteredRequirements.map((req) => {
             const isSelected = req.id === selectedReqId;
             return (
@@ -221,14 +229,12 @@ export function EvidenceViewPage() {
                 key={req.id}
                 onClick={() => setSelectedReqId(req.id === selectedReqId ? null : req.id)}
                 className={`p-5 transition-colors cursor-pointer ${
-                  isSelected
-                    ? "bg-blue-50/60 dark:bg-blue-950/30"
-                    : "hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                  isSelected ? "bg-blue-50/60" : "hover:bg-slate-50"
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-3">
-                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900">
                       {req.name}
                     </h3>
                     <CategoryBadge category={req.category} />
@@ -242,15 +248,15 @@ export function EvidenceViewPage() {
 
                 <div className="mt-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                   <div className="lg:col-span-7">
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    <p className="text-xs font-medium text-slate-500 mb-1">
                       Original Source Sentence
                     </p>
                     {req.evidence ? (
-                      <blockquote className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                      <blockquote className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
                         “{req.evidence}”
                       </blockquote>
                     ) : (
-                      <p className="rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+                      <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-xs text-slate-500">
                         {req.category === "missing"
                           ? "No source sentence — requirement was identified as missing from the client request."
                           : "No verbatim source sentence verified in original input."}
@@ -259,10 +265,10 @@ export function EvidenceViewPage() {
                   </div>
 
                   <div className="lg:col-span-5">
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    <p className="text-xs font-medium text-slate-500 mb-1">
                       Classification Rationale
                     </p>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                       {req.reason}
                     </p>
                   </div>

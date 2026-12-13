@@ -6,6 +6,7 @@ import type {
   FinalBriefSections,
   HealthResponse,
   QuestionPriority,
+  WorkspacePreferences,
 } from "../shared/types";
 
 export interface SessionEntry {
@@ -26,7 +27,10 @@ interface BriefContextValue {
   editedBrief: FinalBriefSections | null;
   draftInput: string;
   setDraftInput: (val: string) => void;
+  preferences: WorkspacePreferences;
+  updatePreferences: (updates: Partial<WorkspacePreferences>) => void;
   health: HealthResponse | null;
+  refreshHealth: () => Promise<void>;
   isAnalyzing: boolean;
   isExportingPdf: boolean;
   analyzeError: { message: string; demoAvailable?: boolean } | null;
@@ -61,8 +65,15 @@ interface BriefContextValue {
 
 const BriefContext = createContext<BriefContextValue | undefined>(undefined);
 
-const SESSION_HISTORY_KEY = "briefready_session_history_v2";
-const SESSION_ACTIVE_KEY = "briefready_session_active_v2";
+const SESSION_HISTORY_KEY = "briefready_session_history_v3";
+const SESSION_ACTIVE_KEY = "briefready_session_active_v3";
+const SESSION_PREFS_KEY = "briefready_session_prefs_v3";
+
+const DEFAULT_PREFERENCES: WorkspacePreferences = {
+  preparedBy: "",
+  organizationName: "",
+  includeEvidenceInPdf: true,
+};
 
 export function BriefProvider({ children }: { children: React.ReactNode }) {
   const [history, setHistory] = useState<SessionEntry[]>(() => {
@@ -82,6 +93,17 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     }
   });
 
+  const [preferences, setPreferences] = useState<WorkspacePreferences>(() => {
+    try {
+      const saved = sessionStorage.getItem(SESSION_PREFS_KEY);
+      return saved
+        ? { ...DEFAULT_PREFERENCES, ...(JSON.parse(saved) as Partial<WorkspacePreferences>) }
+        : DEFAULT_PREFERENCES;
+    } catch {
+      return DEFAULT_PREFERENCES;
+    }
+  });
+
   const [draftInput, setDraftInput] = useState<string>("");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -97,15 +119,20 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
   const analysis = activeEntry?.analysis ?? null;
   const editedBrief = activeEntry?.editedBrief ?? null;
 
+  const refreshHealth = async () => {
+    try {
+      const res = await fetch("/api/health");
+      if (res.ok) {
+        const data = (await res.json()) as HealthResponse;
+        setHealth(data);
+      }
+    } catch {
+      // Ignore silent health poll failure
+    }
+  };
+
   useEffect(() => {
-    fetch("/api/health")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: HealthResponse | null) => {
-        if (data) setHealth(data);
-      })
-      .catch(() => {
-        // Ignore silent health poll failure
-      });
+    refreshHealth();
   }, []);
 
   useEffect(() => {
@@ -128,6 +155,18 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeId]);
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_PREFS_KEY, JSON.stringify(preferences));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [preferences]);
+
+  const updatePreferences = (updates: Partial<WorkspacePreferences>) => {
+    setPreferences((prev) => ({ ...prev, ...updates }));
+  };
+
   const showToast = (message: string, type: ToastItem["type"] = "success") => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { id, message, type }]);
@@ -142,14 +181,43 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
 
   const clearError = () => setAnalyzeError(null);
 
-  const mutateActiveEntry = (
-    updater: (entry: SessionEntry) => SessionEntry
-  ) => {
+  const mutateActiveEntry = (updater: (entry: SessionEntry) => SessionEntry) => {
     if (!activeEntry) return;
     const targetId = activeEntry.analysis.id;
     setHistory((prev) =>
       prev.map((item) => (item.analysis.id === targetId ? updater(item) : item))
     );
+  };
+
+  const postAnalyzeWithRetry = async (
+    input: string,
+    useDemo: boolean
+  ): Promise<Response> => {
+    const attemptFetch = async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 90000);
+      try {
+        return await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ input, useDemo }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    };
+
+    try {
+      return await attemptFetch();
+    } catch (err) {
+      // Retry once on transient connection error (unless explicitly aborted)
+      if (err instanceof Error && err.name === "AbortError") {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 600));
+      return await attemptFetch();
+    }
   };
 
   const runAnalysis = async (
@@ -159,28 +227,28 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     setIsAnalyzing(true);
     setAnalyzeError(null);
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 45000);
-
     try {
-      const response = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ input, useDemo: Boolean(options?.useDemo) }),
-        signal: controller.signal,
-      });
+      const response = await postAnalyzeWithRetry(input, Boolean(options?.useDemo));
+      const rawText = await response.text();
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        data = null;
+      }
 
-      const data = await response.json();
-
-      if (!response.ok) {
+      if (!response.ok || !data) {
         setAnalyzeError({
-          message: data?.error || "Unable to analyze the project request.",
-          demoAvailable: Boolean(data?.demoAvailable),
+          message:
+            (typeof data?.error === "string" && data.error) ||
+            `Server returned HTTP ${response.status} while analyzing the request.`,
+          demoAvailable:
+            typeof data?.demoAvailable === "boolean" ? data.demoAvailable : true,
         });
         return false;
       }
 
-      const result = data as AnalysisResult;
+      const result = data as unknown as AnalysisResult;
       const newEntry: SessionEntry = {
         analysis: result,
         editedBrief: structuredClone(result.finalBrief),
@@ -200,13 +268,12 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       const isAbort = err instanceof Error && err.name === "AbortError";
       setAnalyzeError({
         message: isAbort
-          ? "The analysis request timed out. Please try again."
-          : "Network error while contacting the BriefReady analysis server.",
+          ? "The analysis request timed out. Please try again or run Sample Demo Mode."
+          : "Unable to reach the BriefReady analysis server. Please retry or run Sample Demo Mode.",
         demoAvailable: true,
       });
       return false;
     } finally {
-      clearTimeout(timeoutId);
       setIsAnalyzing(false);
     }
   };
@@ -437,7 +504,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       const response = await fetch("/api/export/pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ analysis, editedBrief }),
+        body: JSON.stringify({ analysis, editedBrief, preferences }),
       });
 
       if (!response.ok) {
@@ -458,12 +525,9 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
-      showToast("Professional 8-page PDF report downloaded.", "success");
+      showToast("Professional PDF report downloaded.", "success");
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : "PDF export failed.",
-        "error"
-      );
+      showToast(err instanceof Error ? err.message : "PDF export failed.", "error");
     } finally {
       setIsExportingPdf(false);
     }
@@ -488,7 +552,10 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
         editedBrief,
         draftInput,
         setDraftInput,
+        preferences,
+        updatePreferences,
         health,
+        refreshHealth,
         isAnalyzing,
         isExportingPdf,
         analyzeError,

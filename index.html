@@ -3,30 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>BriefReady — AI-Powered Project Brief Review & Requirement Clarification</title>
-    <meta name="description" content="Turn vague client ideas into clear, structured project briefs with evidence-verified requirement extraction, ambiguity detection, and smart client questions." />
-    <meta property="og:title" content="BriefReady — AI-Powered Project Brief Review & Requirement Clarification" />
-    <meta property="og:description" content="Turn vague client ideas into clear, structured project briefs with evidence-verified requirement extraction, ambiguity detection, and smart client questions." />
+    <title>BriefReady — Turn Your Ideas Into Clear Project Briefs</title>
+    <meta name="description" content="Transform vague client requests into structured requirements, identify missing information, eliminate confusion, and generate professional project briefs with AI." />
+    <meta property="og:title" content="BriefReady — Turn Your Ideas Into Clear Project Briefs" />
+    <meta property="og:description" content="Transform vague client requests into structured requirements, identify missing information, eliminate confusion, and generate professional project briefs with AI." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem("briefready_theme");
-          var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-          if (saved === "dark" || (!saved && prefersDark)) {
-            document.documentElement.classList.add("dark");
-          }
-        } catch (e) {}
-      })();
-    </script>
   </head>
-  <body class="bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased selection:bg-blue-600/15 selection:text-blue-900 dark:selection:text-blue-200">
+  <body class="bg-white text-slate-900 antialiased selection:bg-blue-600/15 selection:text-blue-900">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

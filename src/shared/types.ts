@@ -26,13 +26,13 @@ export interface RequirementItem {
 
 export interface HealthDimension {
   label: string;
-  score: number; // 0 - 100
+  score: number;
   status: "strong" | "moderate" | "gap";
   note: string;
 }
 
 export interface ProjectHealthScore {
-  score: number; // 0 - 100
+  score: number;
   interpretation: string;
   dimensions: HealthDimension[];
   areasForImprovement: string[];
@@ -131,4 +131,10 @@ export interface HealthResponse {
   mode: "live-ai" | "demo";
   model: string;
   timestamp: string;
+}
+
+export interface WorkspacePreferences {
+  preparedBy: string;
+  organizationName: string;
+  includeEvidenceInPdf: boolean;
 }
