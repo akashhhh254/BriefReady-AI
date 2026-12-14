@@ -2,7 +2,25 @@ import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { AnalysisResult } from "../src/shared/types.ts";
 import { validateAndVerifyAnalysis } from "./validation.ts";
 
-export const AI_MODEL_NAME = "gemini-4-hydrogen";
+export const DEFAULT_AI_MODEL = "gemini-4-hydrogen";
+export const FALLBACK_AI_MODEL = "gemini-3.5-flash-lite";
+
+const DEPRECATED_MODELS = new Set<string>([
+  "gemini-1.5-flash",
+  "gemini-1.5-pro",
+  "gemini-pro",
+  "gemini-2.0-flash",
+  "gemini-2.0-pro",
+  "gemini-2.0-flash-thinking",
+]);
+
+export function getConfiguredModel(): string {
+  const raw = process.env.GEMINI_MODEL?.trim() ?? "";
+  if (!raw || raw === "MY_GEMINI_MODEL" || DEPRECATED_MODELS.has(raw.toLowerCase())) {
+    return DEFAULT_AI_MODEL;
+  }
+  return raw;
+}
 
 export function isGeminiConfigured(): boolean {
   const key = process.env.GEMINI_API_KEY?.trim() ?? "";
@@ -11,7 +29,7 @@ export function isGeminiConfigured(): boolean {
 
 function getGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
+    apiKey: process.env.GEMINI_API_KEY?.trim(),
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
@@ -20,8 +38,18 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
-// Compact schema: derived lists (confirmed/unclear/missing/deliverables/risks/recs/questions)
-// are constructed deterministically from verified items in validation.ts to keep AI latency fast.
+export class AnalyzerHttpError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "AnalyzerHttpError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 const ANALYSIS_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -66,6 +94,11 @@ const ANALYSIS_RESPONSE_SCHEMA = {
             description:
               "Why this is confirmed, why it is unclear/conflicting, or why this missing detail is needed.",
           },
+          recommendedClarification: {
+            type: Type.STRING,
+            description:
+              "Specific recommended clarification action or confirmation step for this requirement.",
+          },
         },
         required: [
           "name",
@@ -76,6 +109,7 @@ const ANALYSIS_RESPONSE_SCHEMA = {
           "priority",
           "riskLevel",
           "reason",
+          "recommendedClarification",
         ],
       },
     },
@@ -222,8 +256,13 @@ Strict Classification Rules:
 2. "unclear": Mentioned requirements that are vague, subjective ("modern", "fast", "user-friendly", "good", "as soon as possible"), incomplete, or mutually conflicting.
    - "evidence" MUST be the exact verbatim substring from the client's text containing the vague or conflicting phrase.
    - "reason" MUST explain the ambiguity or contradiction.
-3. "missing": Essential details NOT mentioned in the client's text (budget, deadline, payment methods, catalog size, user roles, platform, hosting, integrations).
+   - "recommendedClarification" MUST state what specific decision or metric to request from the client.
+3. "missing": Essential details NOT mentioned in the client's text (budget, deadline, payment methods, catalog size, user roles, platform, hosting, integrations, security/compliance).
    - "evidence" MUST be "". NEVER fabricate evidence for missing items.
+   - "reason" MUST state that the information was not provided and why it matters.
+   - "recommendedClarification" MUST state what specification to gather during discovery.
+
+Do NOT assume budget, deadline, integrations, features, or technology stack unless explicitly stated. Detect contradictions between requirements and surface high-impact clarification questions.
 
 Health Score:
 - Score 0-100 across 6 dimensions: Requirement Completeness, Scope Clarity, Deadline Clarity, Budget Clarity, Deliverable Clarity, Technical Specification Completeness.
@@ -233,10 +272,14 @@ Risks & Recommendations:
 - In finalBrief.nonFunctionalRequirements and finalBrief.technicalConsiderations, prefix AI suggestions with "[Proposed]" and verified facts with "[Confirmed]".
 
 Complexity: "Basic", "Intermediate", or "Advanced" with 3 concise factors.
-Client Questions: Focused, non-duplicate questions ranked "high", "medium", or "low".
+Client Questions: Focused, non-duplicate questions ranked "high", "medium", or "low" by project impact.
 Deliverables: Concrete deliverables with "completed": false.`;
 
-const FALLBACK_AI_MODEL = "gemini-3.5-flash-lite";
+function supportsThinkingConfig(model: string): boolean {
+  const m = model.toLowerCase();
+  if (m.includes("lite")) return false;
+  return m.startsWith("gemini-4-") || m.startsWith("gemini-3");
+}
 
 async function callGeminiStructured(
   model: string,
@@ -244,7 +287,6 @@ async function callGeminiStructured(
   timeoutMs: number
 ): Promise<unknown> {
   const ai = getGeminiClient();
-  const isLite = model === FALLBACK_AI_MODEL;
 
   const generatePromise = ai.models.generateContent({
     model,
@@ -253,7 +295,9 @@ async function callGeminiStructured(
       systemInstruction: SYSTEM_INSTRUCTION,
       responseMimeType: "application/json",
       responseSchema: ANALYSIS_RESPONSE_SCHEMA,
-      ...(isLite ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+      ...(supportsThinkingConfig(model)
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        : {}),
     },
   });
 
@@ -264,14 +308,90 @@ async function callGeminiStructured(
   const response = await Promise.race([generatePromise, timeoutPromise]);
   const text = (response.text ?? "").trim();
   if (!text) {
-    throw new Error("The AI model returned an empty response.");
+    throw new AnalyzerHttpError(502, "EMPTY_AI_RESPONSE", "The AI model returned an empty response.");
   }
 
   const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-  return JSON.parse(cleaned);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    throw new AnalyzerHttpError(
+      422,
+      "INVALID_AI_JSON",
+      "The AI model returned malformed JSON output."
+    );
+  }
+}
+
+function classifyProviderError(err: unknown): AnalyzerHttpError {
+  if (err instanceof AnalyzerHttpError) {
+    return err;
+  }
+  const message =
+    err instanceof Error ? err.message : "An unexpected error occurred during AI analysis.";
+
+  if (
+    message.includes("API_KEY_INVALID") ||
+    message.includes("PERMISSION_DENIED") ||
+    message.includes("401") ||
+    message.includes("403")
+  ) {
+    return new AnalyzerHttpError(
+      401,
+      "AI_CREDENTIALS_INVALID",
+      "The AI provider rejected the configured GEMINI_API_KEY. Verify your key in environment variables."
+    );
+  }
+
+  if (message.includes("RESOURCE_EXHAUSTED") || message.includes("429")) {
+    return new AnalyzerHttpError(
+      429,
+      "AI_RATE_LIMITED",
+      "AI provider rate limit or quota reached. Please wait a moment and retry."
+    );
+  }
+
+  if (message.includes("MODEL_TIMEOUT")) {
+    return new AnalyzerHttpError(
+      504,
+      "REQUEST_TIMEOUT",
+      "The AI analysis request timed out while waiting for Gemini. Please retry."
+    );
+  }
+
+  if (message.includes("UNAVAILABLE") || message.includes("503")) {
+    return new AnalyzerHttpError(
+      503,
+      "AI_SERVICE_UNAVAILABLE",
+      "The AI analysis service is temporarily unavailable. Please retry in a moment."
+    );
+  }
+
+  if (message.includes("NOT_FOUND") || message.includes("404")) {
+    return new AnalyzerHttpError(
+      502,
+      "AI_MODEL_NOT_FOUND",
+      `Configured Gemini model "${getConfiguredModel()}" was not found or is unsupported.`
+    );
+  }
+
+  return new AnalyzerHttpError(
+    502,
+    "AI_PROVIDER_FAILURE",
+    `AI provider request failed: ${message}`
+  );
 }
 
 export async function analyzeWithGemini(originalInput: string): Promise<AnalysisResult> {
+  if (!isGeminiConfigured()) {
+    throw new AnalyzerHttpError(
+      401,
+      "AI_CREDENTIALS_MISSING",
+      "GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to your deployment environment variables and redeploy."
+    );
+  }
+
+  const primaryModel = getConfiguredModel();
   const basePrompt = `Analyze the following client project request and return concise structured JSON matching the schema.
 
 Original Client Request:
@@ -284,52 +404,57 @@ Rules:
 - Every "missing" item MUST have "evidence": "".
 - Detect conflicting asks as "unclear" and ask a high-priority clarification question.`;
 
-  const attempts: Array<{ model: string; timeoutMs: number; correction?: string }> = [
-    { model: AI_MODEL_NAME, timeoutMs: 20000 },
-    { model: FALLBACK_AI_MODEL, timeoutMs: 25000 },
+  // Attempt 1 uses configured primary model; Attempt 2 retries once with correction feedback or fallback model
+  const attempts: Array<{ model: string; timeoutMs: number }> = [
+    { model: primaryModel, timeoutMs: 22000 },
+    {
+      model: primaryModel === FALLBACK_AI_MODEL ? primaryModel : FALLBACK_AI_MODEL,
+      timeoutMs: 22000,
+    },
   ];
 
-  let lastError: string | null = null;
+  let lastHttpError: AnalyzerHttpError | null = null;
   let retryFeedback = "";
 
   for (let i = 0; i < attempts.length; i++) {
     const { model, timeoutMs } = attempts[i];
     const prompt = retryFeedback
-      ? `${basePrompt}\n\nCORRECTION REQUIRED:\n${retryFeedback}\nReturn strictly valid JSON.`
+      ? `${basePrompt}\n\nCORRECTION REQUIRED:\n${retryFeedback}\nReturn strictly valid JSON matching all required fields.`
       : basePrompt;
 
     try {
       const parsed = await callGeminiStructured(model, prompt, timeoutMs);
-      const outcome = validateAndVerifyAnalysis(parsed, originalInput, "live-ai");
+      const outcome = validateAndVerifyAnalysis(parsed, originalInput);
 
       if (!outcome.schemaValid || !outcome.analysis) {
-        lastError = `Invalid AI JSON structure: ${outcome.errors.join("; ")}`;
-        retryFeedback = lastError;
+        const schemaMsg = `Invalid AI JSON structure: ${outcome.errors.join("; ")}`;
+        retryFeedback = schemaMsg;
+        lastHttpError = new AnalyzerHttpError(422, "INVALID_AI_OUTPUT", schemaMsg);
         continue;
       }
 
       return outcome.analysis;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to parse AI output.";
-      lastError = msg;
+      const classified = classifyProviderError(err);
+      lastHttpError = classified;
 
-      if (
-        msg.includes("API_KEY_INVALID") ||
-        msg.includes("PERMISSION_DENIED") ||
-        msg.includes("403") ||
-        msg.includes("401")
-      ) {
-        throw err;
+      // Never retry invalid credentials or quota exhaustion
+      if (classified.status === 401 || classified.status === 429) {
+        throw classified;
       }
 
-      // If structured parse failed (not transient 503/timeout), include JSON feedback on fallback
-      if (!msg.includes("503") && !msg.includes("UNAVAILABLE") && !msg.includes("MODEL_TIMEOUT")) {
-        retryFeedback = `Previous output failed: ${msg}. Return strictly valid JSON.`;
+      if (classified.status === 422) {
+        retryFeedback = classified.message;
       }
     }
   }
 
-  throw new Error(
-    lastError || "Unable to produce a validated structured analysis from the AI provider."
+  throw (
+    lastHttpError ||
+    new AnalyzerHttpError(
+      502,
+      "AI_PROVIDER_FAILURE",
+      "Unable to produce a validated structured analysis from the AI provider."
+    )
   );
 }

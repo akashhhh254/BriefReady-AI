@@ -201,6 +201,12 @@ export function AnalysisDashboardPage() {
                       <strong className="font-medium text-slate-700">Why it is unclear:</strong>{" "}
                       {req.reason}
                     </p>
+                    {req.recommendedClarification && (
+                      <p className="mt-1.5 text-xs text-blue-800 leading-relaxed">
+                        <strong className="font-medium">Recommended clarification:</strong>{" "}
+                        {req.recommendedClarification}
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-3 pt-3 border-t border-slate-100">
@@ -276,6 +282,12 @@ export function AnalysisDashboardPage() {
                       <strong className="font-medium text-slate-700">Why it is needed:</strong>{" "}
                       {req.reason}
                     </p>
+                    {req.recommendedClarification && (
+                      <p className="mt-1.5 text-xs text-blue-800 leading-relaxed">
+                        <strong className="font-medium">Recommended clarification:</strong>{" "}
+                        {req.recommendedClarification}
+                      </p>
+                    )}
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">

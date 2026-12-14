@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import type {
   AnalysisResult,
   ClientQuestion,
+  ConfigStatusResponse,
   DeliverableItem,
   FinalBriefSections,
   HealthResponse,
@@ -20,6 +21,12 @@ export interface ToastItem {
   type: "success" | "error" | "info";
 }
 
+export interface AnalyzeErrorState {
+  code?: string;
+  status?: number;
+  message: string;
+}
+
 interface BriefContextValue {
   history: SessionEntry[];
   activeId: string | null;
@@ -30,15 +37,16 @@ interface BriefContextValue {
   preferences: WorkspacePreferences;
   updatePreferences: (updates: Partial<WorkspacePreferences>) => void;
   health: HealthResponse | null;
+  configStatus: ConfigStatusResponse | null;
   refreshHealth: () => Promise<void>;
   isAnalyzing: boolean;
   isExportingPdf: boolean;
-  analyzeError: { message: string; demoAvailable?: boolean } | null;
+  analyzeError: AnalyzeErrorState | null;
   clearError: () => void;
   toasts: ToastItem[];
   showToast: (message: string, type?: ToastItem["type"]) => void;
   dismissToast: (id: string) => void;
-  runAnalysis: (input: string, options?: { useDemo?: boolean }) => Promise<boolean>;
+  runAnalysis: (input: string) => Promise<boolean>;
   selectHistoryAnalysis: (id: string) => void;
   deleteHistoryAnalysis: (id: string) => void;
   revalidateAnalysis: () => Promise<{ valid: boolean; message: string }>;
@@ -65,9 +73,9 @@ interface BriefContextValue {
 
 const BriefContext = createContext<BriefContextValue | undefined>(undefined);
 
-const SESSION_HISTORY_KEY = "briefready_session_history_v3";
-const SESSION_ACTIVE_KEY = "briefready_session_active_v3";
-const SESSION_PREFS_KEY = "briefready_session_prefs_v3";
+const SESSION_HISTORY_KEY = "briefready_session_history_v4";
+const SESSION_ACTIVE_KEY = "briefready_session_active_v4";
+const SESSION_PREFS_KEY = "briefready_session_prefs_v4";
 
 const DEFAULT_PREFERENCES: WorkspacePreferences = {
   preparedBy: "",
@@ -75,11 +83,108 @@ const DEFAULT_PREFERENCES: WorkspacePreferences = {
   includeEvidenceInPdf: true,
 };
 
+function extractApiError(
+  data: Record<string, unknown> | null,
+  status: number
+): AnalyzeErrorState {
+  if (data && data.error && typeof data.error === "object" && !Array.isArray(data.error)) {
+    const errObj = data.error as Record<string, unknown>;
+    const msg =
+      typeof errObj.message === "string" && errObj.message.trim()
+        ? errObj.message
+        : `Server returned HTTP ${status}.`;
+    const code = typeof errObj.code === "string" ? errObj.code : undefined;
+    return { status, code, message: msg };
+  }
+
+  if (data && typeof data.error === "string" && data.error.trim()) {
+    return {
+      status,
+      code: typeof data.code === "string" ? data.code : undefined,
+      message: data.error,
+    };
+  }
+
+  switch (status) {
+    case 400:
+      return {
+        status,
+        code: "INVALID_INPUT",
+        message: "Invalid project request input. Please check your text and try again.",
+      };
+    case 401:
+      return {
+        status,
+        code: "AI_CREDENTIALS_INVALID",
+        message:
+          "AI provider credentials are missing or invalid. Configure GEMINI_API_KEY on the server.",
+      };
+    case 404:
+      return {
+        status,
+        code: "API_NOT_FOUND",
+        message:
+          "The BriefReady analysis endpoint (/api/analyze) was not found (HTTP 404). Verify serverless API routing is deployed.",
+      };
+    case 422:
+      return {
+        status,
+        code: "INVALID_AI_OUTPUT",
+        message:
+          "The AI model returned an invalid structure that failed schema validation. Please retry.",
+      };
+    case 429:
+      return {
+        status,
+        code: "RATE_LIMIT_EXCEEDED",
+        message: "Rate limit reached. Please wait a moment before retrying analysis.",
+      };
+    case 503:
+      return {
+        status,
+        code: "AI_SERVICE_UNAVAILABLE",
+        message: "The AI analysis service is temporarily unavailable. Please retry shortly.",
+      };
+    case 504:
+      return {
+        status,
+        code: "REQUEST_TIMEOUT",
+        message: "The AI analysis request timed out. Please retry with a concise prompt.",
+      };
+    default:
+      return {
+        status,
+        code: "INTERNAL_SERVER_ERROR",
+        message: `Server returned HTTP ${status} while analyzing the project request.`,
+      };
+  }
+}
+
+function isValidAnalysisResponse(payload: unknown): payload is AnalysisResult {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const p = payload as Record<string, unknown>;
+  return (
+    typeof p.projectTitle === "string" &&
+    typeof p.summary === "string" &&
+    Array.isArray(p.requirements) &&
+    p.healthScore !== null &&
+    typeof p.healthScore === "object" &&
+    Array.isArray(p.clientQuestions) &&
+    Array.isArray(p.deliverables) &&
+    p.finalBrief !== null &&
+    typeof p.finalBrief === "object"
+  );
+}
+
 export function BriefProvider({ children }: { children: React.ReactNode }) {
   const [history, setHistory] = useState<SessionEntry[]>(() => {
     try {
       const saved = sessionStorage.getItem(SESSION_HISTORY_KEY);
-      return saved ? (JSON.parse(saved) as SessionEntry[]) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved) as SessionEntry[];
+      return Array.isArray(parsed)
+        ? parsed.filter((e) => e?.analysis?.mode === "live-ai")
+        : [];
     } catch {
       return [];
     }
@@ -106,12 +211,10 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
 
   const [draftInput, setDraftInput] = useState<string>("");
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [configStatus, setConfigStatus] = useState<ConfigStatusResponse | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [analyzeError, setAnalyzeError] = useState<{
-    message: string;
-    demoAvailable?: boolean;
-  } | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<AnalyzeErrorState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const activeEntry =
@@ -121,18 +224,27 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
 
   const refreshHealth = async () => {
     try {
-      const res = await fetch("/api/health");
-      if (res.ok) {
-        const data = (await res.json()) as HealthResponse;
+      const [healthRes, configRes] = await Promise.all([
+        fetch("/api/health", { cache: "no-store" }),
+        fetch("/api/config-status", { cache: "no-store" }).catch(() => null),
+      ]);
+      if (healthRes.ok) {
+        const data = (await healthRes.json()) as HealthResponse;
         setHealth(data);
+      } else {
+        setHealth(null);
+      }
+      if (configRes && configRes.ok) {
+        const cfg = (await configRes.json()) as ConfigStatusResponse;
+        setConfigStatus(cfg);
       }
     } catch {
-      // Ignore silent health poll failure
+      setHealth(null);
     }
   };
 
   useEffect(() => {
-    refreshHealth();
+    void refreshHealth();
   }, []);
 
   useEffect(() => {
@@ -189,46 +301,27 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const postAnalyzeWithRetry = async (
-    input: string,
-    useDemo: boolean
-  ): Promise<Response> => {
-    const attemptFetch = async () => {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 90000);
-      try {
-        return await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ input, useDemo }),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeoutId);
-      }
-    };
-
+  const postAnalyze = async (input: string): Promise<Response> => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 55000);
     try {
-      return await attemptFetch();
-    } catch (err) {
-      // Retry once on transient connection error (unless explicitly aborted)
-      if (err instanceof Error && err.name === "AbortError") {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 600));
-      return await attemptFetch();
+      return await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
     }
   };
 
-  const runAnalysis = async (
-    input: string,
-    options?: { useDemo?: boolean }
-  ): Promise<boolean> => {
+  const runAnalysis = async (input: string): Promise<boolean> => {
     setIsAnalyzing(true);
     setAnalyzeError(null);
 
     try {
-      const response = await postAnalyzeWithRetry(input, Boolean(options?.useDemo));
+      const response = await postAnalyze(input);
       const rawText = await response.text();
       let data: Record<string, unknown> | null = null;
       try {
@@ -238,57 +331,38 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!response.ok || !data) {
-        if (options?.useDemo && response.status === 404) {
-          const { buildClientFallbackSample } = await import("../shared/sampleFallback");
-          const demoResult = buildClientFallbackSample(input);
-          const newEntry: SessionEntry = {
-            analysis: demoResult,
-            editedBrief: structuredClone(demoResult.finalBrief),
-          };
-          setHistory((prev) => [newEntry, ...prev].slice(0, 15));
-          setActiveId(demoResult.id);
-          setDraftInput(demoResult.originalInput);
-          showToast("Sample Demo analysis loaded.", "info");
-          return true;
-        }
+        setAnalyzeError(extractApiError(data, response.status));
+        return false;
+      }
 
-        const fallbackMsg =
-          response.status === 404
-            ? "The BriefReady analysis API (/api/analyze) returned HTTP 404. Verify the full-stack server is running, or load Sample Demo Mode below."
-            : `Server returned HTTP ${response.status} while analyzing the request.`;
-
+      if (!isValidAnalysisResponse(data)) {
         setAnalyzeError({
+          status: 422,
+          code: "INVALID_RESPONSE_SCHEMA",
           message:
-            (typeof data?.error === "string" && data.error) || fallbackMsg,
-          demoAvailable:
-            typeof data?.demoAvailable === "boolean" ? data.demoAvailable : true,
+            "The analysis response was missing required fields. Please retry your request.",
         });
         return false;
       }
 
-      const result = data as unknown as AnalysisResult;
       const newEntry: SessionEntry = {
-        analysis: result,
-        editedBrief: structuredClone(result.finalBrief),
+        analysis: data,
+        editedBrief: structuredClone(data.finalBrief),
       };
 
       setHistory((prev) => [newEntry, ...prev].slice(0, 15));
-      setActiveId(result.id);
-      setDraftInput(result.originalInput);
-      showToast(
-        result.mode === "demo"
-          ? "Sample Demo analysis loaded."
-          : "Project analysis completed and verified.",
-        "success"
-      );
+      setActiveId(data.id);
+      setDraftInput(data.originalInput);
+      showToast("Live AI project analysis completed and verified.", "success");
       return true;
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError";
       setAnalyzeError({
+        status: isAbort ? 504 : 0,
+        code: isAbort ? "REQUEST_TIMEOUT" : "NETWORK_ERROR",
         message: isAbort
-          ? "The analysis request timed out. Please try again or run Sample Demo Mode."
-          : "Unable to reach the BriefReady analysis server. Please retry or run Sample Demo Mode.",
-        demoAvailable: true,
+          ? "The analysis request timed out after 55 seconds. Please retry."
+          : "Network error while contacting /api/analyze. Check your connection and try again.",
       });
       return false;
     } finally {
@@ -332,12 +406,10 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await response.json();
       if (!response.ok || !data.verifiedAnalysis) {
+        const errInfo = extractApiError(data as Record<string, unknown>, response.status);
         return {
           valid: false,
-          message:
-            Array.isArray(data?.errors) && data.errors.length > 0
-              ? data.errors.join(" ")
-              : "Validation failed.",
+          message: errInfo.message,
         };
       }
       const verified = data.verifiedAnalysis as AnalysisResult;
@@ -358,7 +430,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
             : `All ${data.verifiedEvidenceCount} source evidence quotes verified verbatim against the client request.`,
       };
     } catch {
-      return { valid: false, message: "Could not reach validation endpoint." };
+      return { valid: false, message: "Could not reach /api/validate endpoint." };
     }
   };
 
@@ -526,8 +598,9 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (!response.ok) {
-        const errData = await response.json().catch(() => null);
-        throw new Error(errData?.error || "Failed to generate PDF report.");
+        const errData = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+        const parsedErr = extractApiError(errData, response.status);
+        throw new Error(parsedErr.message);
       }
 
       const blob = await response.blob();
@@ -573,6 +646,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
         preferences,
         updatePreferences,
         health,
+        configStatus,
         refreshHealth,
         isAnalyzing,
         isExportingPdf,

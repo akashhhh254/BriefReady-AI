@@ -1,21 +1,31 @@
 # BriefReady — AI-Powered Project Brief Review & Requirement Clarification
 
-BriefReady converts vague client project requests into structured, evidence-verified project briefs. It separates explicitly confirmed requirements from unclear/conflicting statements and missing specifications, checks every evidence quote verbatim against the original input, ranks clarification questions by risk priority, tracks deliverables, and produces an editable 8-section project brief.
+BriefReady converts vague client project requests into structured, evidence-verified project briefs using Google Gemini AI. It separates explicitly confirmed requirements from unclear/conflicting statements and missing specifications, verifies every evidence quote verbatim against the original client input on the backend, ranks clarification questions by project impact, tracks deliverables, generates an editable 14-section project brief, and exports a multi-page executive PDF report.
 
 ## Core Capabilities
 
 - **3-Way Requirement Classification**: Categorizes requirements into **Confirmed**, **Unclear**, and **Missing** without inventing details or making silent assumptions.
-- **Verbatim Evidence Verification**: The backend validates that every Confirmed requirement cites a verbatim substring from the original client request—automatically downgrading unsupported items and stripping fabricated quotes.
-- **Smart Client Questions**: Generates non-duplicate clarification questions ranked by **High**, **Medium**, and **Low** priority with 1-click copy.
-- **Interactive Deliverables Checklist**: Tracks expected deliverables with completion percentages, custom item creation, and automatic sync to the final brief.
-- **Editable Final Project Brief**: 8-section structured brief supporting inline editing, section-level copy, full-brief copy, and `.txt` download.
-- **Honest Demo Mode Fallback**: If `GEMINI_API_KEY` is not set on the server, sample test analysis runs in clearly labelled Demo Mode rather than pretending to be live AI.
+- **Strict Verbatim Evidence Verification**: The backend verifies that every Confirmed requirement cites a verbatim substring from the original client request—automatically downgrading unsupported claims and setting `evidence: null` for Missing requirements.
+- **Project Health Score & Risk Analysis**: Scores brief readiness (0–100 across 6 dimensions), flags conflicts and ambiguities, and estimates complexity tier.
+- **Smart Client Questions**: Generates non-duplicate clarification questions ranked by **High**, **Medium**, and **Low** priority with inline client answer capture.
+- **Interactive Deliverables Checklist**: Tracks expected deliverables with completion percentages and automatic sync to the final brief and PDF export.
+- **Editable Final Project Brief & PDF Export**: 14-section structured brief supporting inline editing, live preview, `.txt` export, and a genuine multi-page selectable PDF report (`pdfkit`).
 
 ## Tech Stack
 
-- **Frontend**: React 19, Vite, Tailwind CSS v4, React Router, Lucide React
-- **Backend**: Node.js, Express.js, `@google/genai` (`gemini-4-hydrogen` with structured JSON schema)
-- **Persistence**: Temporary session-only state (`sessionStorage` + in-memory server handling; no permanent database storage)
+- **Frontend**: React 19, Vite, Tailwind CSS v4, React Router, Motion, Lucide React
+- **Backend (Vercel Serverless + Local Express)**: Vercel Node.js Serverless Functions (`/api/*`) + Express local dev/prod server (`server.ts`) sharing unified controllers (`server/controllers.ts`)
+- **AI Integration**: `@google/genai` (`gemini-4-hydrogen` default via `GEMINI_MODEL`, with `gemini-3.5-flash-lite` fallback) using structured JSON schema output
+- **PDF Generation**: `pdfkit` multi-page A4 vector PDF generator
+
+## Vercel Deployment & Environment Variables
+
+Configure these environment variables in **Vercel Dashboard > Project Settings > Environment Variables**:
+
+- `GEMINI_API_KEY` — Your server-side Google Gemini API key (required).
+- `GEMINI_MODEL` — Supported Gemini model name (optional; defaults to `gemini-4-hydrogen`).
+
+`vercel.json` builds the Vite SPA to `dist/`, routes `/api/*` directly to Vercel Serverless Functions (`api/health.ts`, `api/config-status.ts`, `api/analyze.ts`, `api/validate.ts`, `api/export/pdf.ts`), and rewrites SPA routes (`/((?!api/).*)`) to `/index.html`.
 
 ## Local Setup
 
@@ -25,17 +35,12 @@ BriefReady converts vague client project requests into structured, evidence-veri
    ```
 
 2. **Configure environment variables**:
-   Copy `.env.example` to `.env` and set your Gemini API key:
-   ```env
-   GEMINI_API_KEY="your_gemini_api_key_here"
-   ```
-   *(If omitted, the app runs in clearly labelled Demo Mode for the sample test input.)*
+   Copy `.env.example` to `.env` and set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`).
 
 3. **Run in development**:
    ```bash
    npm run dev
    ```
-   The Express + Vite server listens on `http://localhost:3000`.
 
 4. **Build and run in production**:
    ```bash
@@ -45,6 +50,8 @@ BriefReady converts vague client project requests into structured, evidence-veri
 
 ## API Endpoints
 
-- `GET /api/health` — Returns backend health and whether live AI (`GEMINI_API_KEY`) is configured.
-- `POST /api/analyze` — Validates input, calls Gemini with structured JSON output + 1 automatic retry on malformed JSON or unsupported evidence, and verifies all evidence quotes.
-- `POST /api/validate` — Validates analysis JSON schema, evidence quotes against `originalInput`, and priority sorting.
+- `GET /api/health` — Returns backend status (`online`) and whether `GEMINI_API_KEY` is configured.
+- `GET /api/config-status` — Returns safe server configuration, active model, and input limits (never exposes secrets).
+- `POST /api/analyze` — Validates input, calls Gemini with structured JSON schema + automatic schema-correction retry, and verifies all evidence quotes verbatim.
+- `POST /api/validate` — Validates analysis JSON schema and verbatim evidence quotes against `originalInput`.
+- `POST /api/export/pdf` — Validates payload and generates a multi-page selectable PDF report reflecting the user's latest edits.

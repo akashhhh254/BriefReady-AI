@@ -347,8 +347,8 @@ export async function generateProjectReportPdf(
       PAGE_MARGIN + colW + 10,
       boxY + 18,
       "Analysis Mode",
-      analysis.mode === "demo" ? "Demo Mode (Sample Data)" : "Live AI Verified",
-      analysis.mode === "demo" ? COLORS.amber : COLORS.blue
+      "Live AI Verified",
+      COLORS.blue
     );
 
     drawCoverStat(
@@ -480,17 +480,20 @@ export async function generateProjectReportPdf(
         COLORS.slate100
       );
       for (const req of items) {
+        const clarificationPart = req.recommendedClarification
+          ? `\nClarification: ${req.recommendedClarification}`
+          : "";
         drawKeyValueRow(doc, [
           { text: req.name, width: 130, bold: true, color: badgeColor },
           {
-            text: `${req.description}\nExplanation: ${req.reason}`,
+            text: `${req.description}\nExplanation: ${req.reason}${clarificationPart}`,
             width: 215,
           },
           {
             text:
               includeEvidence && req.evidence
                 ? `Quote: "${req.evidence}"\nPriority: ${req.priority} · Risk: ${req.riskLevel}`
-                : `No source quote\nPriority: ${req.priority} · Risk: ${req.riskLevel}`,
+                : `${req.category === "missing" ? "Evidence: null (not provided)" : "No source quote"}\nPriority: ${req.priority} · Risk: ${req.riskLevel}`,
             width: CONTENT_WIDTH - 345,
           },
         ]);

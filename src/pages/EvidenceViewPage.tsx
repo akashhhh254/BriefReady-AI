@@ -19,8 +19,8 @@ function buildHighlightedSegments(
   requirements: RequirementItem[]
 ): TextSegment[] {
   const quotes = requirements
-    .filter((r) => r.evidenceVerified && r.evidence.trim().length >= 2)
-    .map((r) => ({ req: r, quote: r.evidence.trim() }));
+    .filter((r) => r.evidenceVerified && (r.evidence ?? "").trim().length >= 2)
+    .map((r) => ({ req: r, quote: (r.evidence ?? "").trim() }));
 
   if (quotes.length === 0) {
     return [{ text: originalInput, matchedReqs: [] }];

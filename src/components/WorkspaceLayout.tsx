@@ -9,7 +9,6 @@ import {
   FileText,
   HelpCircle,
   History,
-  Info,
   LayoutDashboard,
   ListChecks,
   Loader2,
@@ -20,9 +19,6 @@ import {
 } from "lucide-react";
 import { BrandMark } from "./Navbar";
 import { useBrief } from "../context/BriefContext";
-
-const SAMPLE_CLIENT_INPUT =
-  "I need a modern e-commerce website for my clothing business. It should be fast and user-friendly. Complete it as soon as possible.";
 
 const NAV_ITEMS = [
   { to: "/workspace/overview", label: "Overview", icon: LayoutDashboard },
@@ -48,8 +44,6 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
     history,
     analysis,
     editedBrief,
-    runAnalysis,
-    isAnalyzing,
     isExportingPdf,
     downloadPdfReport,
     selectHistoryAnalysis,
@@ -69,13 +63,6 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
   const routeNeedsAnalysis = !NO_ANALYSIS_REQUIRED_ROUTES.some((prefix) =>
     location.pathname.startsWith(prefix)
   );
-
-  const handleLoadSample = async () => {
-    const ok = await runAnalysis(SAMPLE_CLIENT_INPUT, { useDemo: true });
-    if (ok) {
-      navigate("/workspace/overview");
-    }
-  };
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -103,13 +90,12 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
                 {editedBrief.projectTitle || analysis.projectTitle}
               </p>
               <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
-                Health {analysis.healthScore.score}/100 ·{" "}
-                {analysis.mode === "demo" ? "Demo Mode" : "Live AI"}
+                Health {analysis.healthScore.score}/100 · Live AI Verified
               </p>
             </>
           ) : (
             <p className="mt-1 text-xs text-slate-500">
-              No active brief yet. Start a new analysis or load a sample.
+              No active brief yet. Start a new live AI analysis.
             </p>
           )}
         </div>
@@ -291,37 +277,21 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
           </nav>
         </header>
 
-        {/* Honest Demo & Validation Notices */}
-        {analysis && routeNeedsAnalysis && (
+        {/* Evidence Safeguard Notice */}
+        {analysis && routeNeedsAnalysis && analysis.validationReport.downgradedCount > 0 && (
           <div className="no-print px-4 sm:px-6 lg:px-8 pt-6 max-w-6xl w-full mx-auto space-y-3">
-            {analysis.mode === "demo" && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-amber-950">
-                <Info
-                  className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <div>
-                  <span className="font-semibold">Demo Mode Notice:</span>{" "}
-                  {analysis.notice ||
-                    "Displayed results use sample test data for demonstration."}
-                </div>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-amber-950">
+              <AlertTriangle
+                className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div>
+                <span className="font-semibold">Evidence Safeguard Applied:</span>{" "}
+                {analysis.validationReport.downgradedCount} requirement(s) were automatically
+                reclassified from Confirmed to Unclear because their cited evidence could not
+                be verified verbatim in the original client text.
               </div>
-            )}
-
-            {analysis.validationReport.downgradedCount > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-amber-950">
-                <AlertTriangle
-                  className="w-4 h-4 text-amber-700 shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <div>
-                  <span className="font-semibold">Evidence Safeguard Applied:</span>{" "}
-                  {analysis.validationReport.downgradedCount} requirement(s) were automatically
-                  reclassified from Confirmed to Unclear because their cited evidence could not
-                  be verified verbatim in the original client text.
-                </div>
-              </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -336,9 +306,9 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
                   No Active Project Analysis
                 </h1>
                 <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                  Start a new analysis by pasting your client&apos;s project request, or load
-                  the clothing e-commerce sample to explore all workspace tools and the PDF
-                  Export Center.
+                  Start a new analysis by pasting your client&apos;s project request to run
+                  real AI requirement extraction, evidence verification, and PDF report
+                  generation.
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <Link
@@ -348,14 +318,6 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
                     <Plus className="w-4 h-4" aria-hidden="true" />
                     <span>Start New Analysis</span>
                   </Link>
-                  <button
-                    type="button"
-                    disabled={isAnalyzing}
-                    onClick={handleLoadSample}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <span>{isAnalyzing ? "Loading Sample..." : "Load Sample Analysis"}</span>
-                  </button>
                 </div>
               </div>
             </div>

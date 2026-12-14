@@ -39,7 +39,7 @@ export function normalizeTextForMatch(text: string): string {
     .toLowerCase();
 }
 
-export function isEvidenceInInput(evidence: string, originalInput: string): boolean {
+export function isEvidenceInInput(evidence: string | null | undefined, originalInput: string): boolean {
   if (typeof evidence !== "string" || typeof originalInput !== "string") {
     return false;
   }
@@ -105,6 +105,7 @@ function deriveHealthScore(
   const score = clampScore(h.score, Math.max(15, Math.min(85, ratioScore + 15)));
   const interpretation =
     asNonEmptyString(h.interpretation) ||
+    asNonEmptyString(h.explanation) ||
     (score >= 75
       ? "Strong Clarity — Most core requirements are well-defined, with minor details to verify."
       : score >= 45
@@ -178,6 +179,7 @@ function deriveHealthScore(
   return {
     score,
     interpretation,
+    explanation: interpretation,
     dimensions: fallbackDimensions,
     areasForImprovement,
     disclaimer:
@@ -188,7 +190,6 @@ function deriveHealthScore(
 export function validateAndVerifyAnalysis(
   raw: unknown,
   originalInput: string,
-  mode: "live-ai" | "demo",
   notice?: string
 ): ValidationOutcome {
   const errors: string[] = [];
@@ -246,11 +247,12 @@ export function validateAndVerifyAnalysis(
     const name = asNonEmptyString(r.name);
     const rawCat = asNonEmptyString(r.category).toLowerCase();
     const description = asNonEmptyString(r.description) || name;
-    let evidence = asNonEmptyString(r.evidence);
+    const rawEvidence = asNonEmptyString(r.evidence);
     const rawConf = asNonEmptyString(r.confidence).toLowerCase();
     const rawPrio = asNonEmptyString(r.priority).toLowerCase();
     const rawRisk = asNonEmptyString(r.riskLevel).toLowerCase();
     let reason = asNonEmptyString(r.reason);
+    let recommendedClarification = asNonEmptyString(r.recommendedClarification);
 
     if (!name) {
       errors.push(`requirements[${index}].name is required.`);
@@ -278,6 +280,7 @@ export function validateAndVerifyAnalysis(
           ? "low"
           : "medium";
 
+    let evidence: string | null = rawEvidence || null;
     let evidenceVerified = false;
     let originalCategory: RequirementCategory | undefined;
 
@@ -286,11 +289,14 @@ export function validateAndVerifyAnalysis(
         evidenceVerified = true;
         verifiedEvidenceCount += 1;
         if (!reason) reason = "Explicitly stated in the client request.";
+        if (!recommendedClarification) {
+          recommendedClarification = "No clarification required; verified verbatim in the client brief.";
+        }
       } else {
         downgradedCount += 1;
         originalCategory = "confirmed";
         category = "unclear";
-        evidence = "";
+        evidence = null;
         evidenceVerified = false;
         confidence = "low";
         if (priority === "none") priority = "medium";
@@ -298,12 +304,15 @@ export function validateAndVerifyAnalysis(
         const downgradeNote =
           "Downgraded from Confirmed because the cited evidence was not found verbatim in the original client request.";
         reason = reason ? `${downgradeNote} Original note: ${reason}` : downgradeNote;
+        if (!recommendedClarification) {
+          recommendedClarification = `Confirm with the client whether "${name}" is an explicit requirement and obtain concrete criteria.`;
+        }
         warnings.push(
           `Requirement "${name}" was reclassified from Confirmed to Unclear (unverified evidence).`
         );
       }
     } else if (category === "unclear") {
-      if (evidence.length > 0) {
+      if (evidence) {
         if (isEvidenceInInput(evidence, originalInput)) {
           evidenceVerified = true;
           verifiedEvidenceCount += 1;
@@ -311,22 +320,28 @@ export function validateAndVerifyAnalysis(
           warnings.push(
             `Removed unverified evidence quote from Unclear requirement "${name}".`
           );
-          evidence = "";
+          evidence = null;
           evidenceVerified = false;
         }
       }
       if (priority === "none") priority = "medium";
       if (!reason) reason = "Requires clarification from the client.";
+      if (!recommendedClarification) {
+        recommendedClarification = `Ask the client to provide specific, measurable details for ${name.toLowerCase()}.`;
+      }
     } else {
-      if (evidence.length > 0) {
+      if (evidence) {
         warnings.push(
           `Stripped evidence from Missing requirement "${name}" because missing items cannot cite source quotes.`
         );
-        evidence = "";
       }
+      evidence = null;
       evidenceVerified = false;
       if (priority === "none") priority = "medium";
       if (!reason) reason = "Necessary project specification not provided in the request.";
+      if (!recommendedClarification) {
+        recommendedClarification = `Collect ${name.toLowerCase()} specifications from the client before estimation.`;
+      }
     }
 
     requirements.push({
@@ -339,6 +354,7 @@ export function validateAndVerifyAnalysis(
       priority,
       riskLevel,
       reason,
+      recommendedClarification,
       evidenceVerified,
       ...(originalCategory ? { originalCategory } : {}),
     });
@@ -508,23 +524,28 @@ export function validateAndVerifyAnalysis(
   // Health Score
   const healthScore = deriveHealthScore(obj.healthScore, requirements);
 
-  // 15-Section Final Brief
+  // Final Brief
   const rawBrief = obj.finalBrief as Record<string, unknown>;
   const confirmedReqs = requirements.filter((r) => r.category === "confirmed");
   const unclearReqs = requirements.filter((r) => r.category === "unclear");
   const missingReqs = requirements.filter((r) => r.category === "missing");
 
+  const parsedObjectives = asStringArray(rawBrief.objectives);
+  const singleObjective = asNonEmptyString(rawBrief.objective);
+  const objectives =
+    parsedObjectives.length > 0
+      ? parsedObjectives
+      : [
+          singleObjective ||
+            `Clarify open specifications and deliver ${projectTitle} once key constraints are confirmed.`,
+        ];
+
   const finalBrief: FinalBriefSections = {
     projectTitle: asNonEmptyString(rawBrief.projectTitle) || projectTitle,
     executiveSummary: asNonEmptyString(rawBrief.executiveSummary) || summary,
     overview: asNonEmptyString(rawBrief.overview) || summary,
-    objectives:
-      asStringArray(rawBrief.objectives).length > 0
-        ? asStringArray(rawBrief.objectives)
-        : [
-            asNonEmptyString(rawBrief.objective) ||
-              `Clarify open specifications and deliver ${projectTitle} once key constraints are confirmed.`,
-          ],
+    objective: singleObjective || objectives[0] || summary,
+    objectives,
     confirmedRequirements: confirmedReqs.map(
       (r) => `${r.name}: ${r.description} (Evidence: "${r.evidence}")`
     ),
@@ -573,11 +594,12 @@ export function validateAndVerifyAnalysis(
   };
 
   const analysis: AnalysisResult = {
+    success: true,
     id: asNonEmptyString(obj.id) || `analysis-${Date.now()}`,
     projectTitle,
     summary,
     originalInput,
-    mode,
+    mode: "live-ai",
     ...(notice ? { notice } : {}),
     analyzedAt: asNonEmptyString(obj.analyzedAt) || new Date().toISOString(),
     requirements,

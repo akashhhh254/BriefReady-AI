@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  AlertCircle,
   CheckCircle2,
   FileDown,
   RefreshCw,
@@ -28,6 +29,7 @@ export function SettingsPage() {
     preferences,
     updatePreferences,
     health,
+    configStatus,
     refreshHealth,
     clearSession,
     history,
@@ -135,8 +137,7 @@ export function SettingsPage() {
                 Analysis Server &amp; AI Status
               </h2>
               <p className="text-xs text-slate-500">
-                Live AI keys are managed securely on the backend—never exposed in browser
-                code.
+                Live AI keys are managed securely on the server—never exposed in browser code.
               </p>
             </div>
           </div>
@@ -158,16 +159,29 @@ export function SettingsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
             <p className="text-xs text-slate-500">Backend API</p>
-            <p className="mt-1 text-sm font-semibold text-emerald-700 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              {health ? "Connected" : "Checking..."}
-            </p>
+            {health ? (
+              <p className="mt-1 text-sm font-semibold text-emerald-700 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                Online ({configStatus?.environment || "server"})
+              </p>
+            ) : (
+              <p className="mt-1 text-sm font-semibold text-rose-700 flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4" aria-hidden="true" />
+                Unreachable
+              </p>
+            )}
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-            <p className="text-xs text-slate-500">AI Engine Mode</p>
-            <p className="mt-1 text-sm font-semibold text-slate-900">
-              {health?.aiConfigured ? "Live Gemini AI Ready" : "Demo Fallback Mode"}
-            </p>
+            <p className="text-xs text-slate-500">Gemini AI Provider</p>
+            {health?.aiConfigured ? (
+              <p className="mt-1 text-sm font-semibold text-emerald-700">
+                Configured ({health.model})
+              </p>
+            ) : (
+              <p className="mt-1 text-sm font-semibold text-amber-800">
+                Not Configured (Set GEMINI_API_KEY)
+              </p>
+            )}
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
             <p className="text-xs text-slate-500">Session Storage</p>

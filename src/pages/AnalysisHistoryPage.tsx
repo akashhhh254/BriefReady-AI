@@ -67,8 +67,7 @@ export function AnalysisHistoryPage() {
             No Session Analyses Yet
           </h2>
           <p className="max-w-md mx-auto text-sm text-slate-600">
-            Run a new project brief analysis or load the sample project to see your session
-            history listed here.
+            Run a new live AI project brief analysis to see your session history listed here.
           </p>
           <Link
             to="/workspace/new"
@@ -130,7 +129,7 @@ export function AnalysisHistoryPage() {
                           </span>
                         )}
                         <span className="px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-600">
-                          {entry.analysis.mode === "demo" ? "Demo Mode" : "Live AI"}
+                          Live AI
                         </span>
                       </div>
                       <p className="text-xs sm:text-sm text-slate-600 line-clamp-2">

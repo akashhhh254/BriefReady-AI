@@ -15,11 +15,12 @@ export interface RequirementItem {
   name: string;
   category: RequirementCategory;
   description: string;
-  evidence: string;
+  evidence: string | null;
   confidence: ConfidenceLevel;
   priority: PriorityLevel;
   riskLevel: RiskLevel;
   reason: string;
+  recommendedClarification: string;
   evidenceVerified: boolean;
   originalCategory?: RequirementCategory;
 }
@@ -34,6 +35,7 @@ export interface HealthDimension {
 export interface ProjectHealthScore {
   score: number;
   interpretation: string;
+  explanation: string;
   dimensions: HealthDimension[];
   areasForImprovement: string[];
   disclaimer: string;
@@ -84,6 +86,7 @@ export interface FinalBriefSections {
   projectTitle: string;
   executiveSummary: string;
   overview: string;
+  objective: string;
   objectives: string[];
   confirmedRequirements: string[];
   unclearRequirements: string[];
@@ -107,11 +110,12 @@ export interface ValidationReport {
 }
 
 export interface AnalysisResult {
+  success: boolean;
   id: string;
   projectTitle: string;
   summary: string;
   originalInput: string;
-  mode: "live-ai" | "demo";
+  mode: "live-ai";
   notice?: string;
   analyzedAt: string;
   requirements: RequirementItem[];
@@ -126,11 +130,43 @@ export interface AnalysisResult {
 }
 
 export interface HealthResponse {
-  status: "ok";
+  success: boolean;
+  status: "healthy" | "degraded";
+  backend: "online";
+  aiProvider: "configured" | "not_configured";
   aiConfigured: boolean;
-  mode: "live-ai" | "demo";
   model: string;
+  message?: string;
   timestamp: string;
+}
+
+export interface ConfigStatusResponse {
+  success: boolean;
+  backend: "online";
+  environment: string;
+  ai: {
+    provider: "google-gemini";
+    configured: boolean;
+    model: string;
+    fallbackModel: string;
+    envVarsRequired: string[];
+  };
+  limits: {
+    minInputLength: number;
+    maxInputLength: number;
+    requestTimeoutMs: number;
+  };
+  pdfExport: "enabled";
+  timestamp: string;
+}
+
+export interface ApiErrorEnvelope {
+  success: false;
+  error: {
+    code: string;
+    message: string;
+    details?: string[];
+  };
 }
 
 export interface WorkspacePreferences {

@@ -950,8 +950,8 @@ export function LandingPage() {
                   Ready to Build With Clarity?
                 </h2>
                 <p className="mt-2 text-sm sm:text-base text-slate-600 leading-relaxed">
-                  Paste your client&apos;s project request or run the clothing e-commerce sample
-                  in seconds—no login required.
+                  Paste your client&apos;s project request and generate a verified brief in
+                  seconds—no login required.
                 </p>
               </div>
               <Link

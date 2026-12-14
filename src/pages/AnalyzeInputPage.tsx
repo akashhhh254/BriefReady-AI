@@ -3,13 +3,14 @@ import { useNavigate } from "react-router-dom";
 import { motion, useReducedMotion } from "motion/react";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock,
   Eraser,
   FileInput,
-  Info,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -18,11 +19,11 @@ import { useBrief } from "../context/BriefContext";
 
 const MAX_CHARS = 8000;
 
-const EXAMPLE_INPUT =
+const EXAMPLE_PROMPT =
   "I need a modern e-commerce website for my clothing business. It should be fast and user-friendly. Complete it as soon as possible.";
 
-const PRESET_SAMPLES = [
-  { label: "Clothing E-Commerce (Sample)", text: EXAMPLE_INPUT },
+const PRESET_PROMPTS = [
+  { label: "Clothing E-Commerce Brief", text: EXAMPLE_PROMPT },
   { label: "Vague App Request", text: "Make me a good app." },
   {
     label: "Conflicting Requirements",
@@ -33,10 +34,10 @@ const PRESET_SAMPLES = [
 
 const ANALYSIS_STEPS = [
   "Validating client request text",
+  "Sending request to Gemini AI backend (/api/analyze)",
   "Extracting Confirmed, Unclear & Missing requirements",
-  "Verifying verbatim evidence quotes on backend",
-  "Computing Health Score, Complexity & Risk Analysis",
-  "Generating prioritized questions & 14-section project brief",
+  "Verifying verbatim evidence quotes on server",
+  "Generating risks, questions & 14-section project brief",
 ];
 
 export function AnalyzeInputPage() {
@@ -72,45 +73,42 @@ export function AnalyzeInputPage() {
       setActiveStepIdx((prev) =>
         prev < ANALYSIS_STEPS.length - 1 ? prev + 1 : prev
       );
-    }, 950);
+    }, 1100);
     return () => clearInterval(timer);
   }, [isAnalyzing]);
 
-  const trimmedLength = inputText.trim().length;
   const charCount = inputText.length;
 
-  const handleAnalyze = async (useDemo = false) => {
+  const handleAnalyze = async () => {
     clearError();
     setValidationError(null);
 
-    const textToAnalyze = useDemo && trimmedLength === 0 ? EXAMPLE_INPUT : inputText;
-
-    if (!textToAnalyze.trim()) {
+    if (!inputText.trim()) {
       setValidationError(
         "Please paste or enter a client project request before clicking Analyze Requirements."
       );
       return;
     }
 
-    if (textToAnalyze.trim().length < 10) {
+    if (inputText.trim().length < 10) {
       setValidationError(
-        "Please enter at least 10 characters so the analyzer can identify requirements and gaps."
+        "Please enter at least 10 characters so the AI analyzer can identify requirements and gaps."
       );
       return;
     }
 
-    if (textToAnalyze.length > MAX_CHARS) {
+    if (inputText.length > MAX_CHARS) {
       setValidationError(`Input exceeds the ${MAX_CHARS.toLocaleString()} character limit.`);
       return;
     }
 
-    const ok = await runAnalysis(textToAnalyze, { useDemo });
+    const ok = await runAnalysis(inputText);
     if (ok) {
       navigate("/workspace/overview");
     }
   };
 
-  const handleLoadExample = (text = EXAMPLE_INPUT) => {
+  const handleLoadPromptText = (text = EXAMPLE_PROMPT) => {
     clearError();
     setValidationError(null);
     setInputText(text);
@@ -136,20 +134,24 @@ export function AnalyzeInputPage() {
           Let&apos;s Understand Your Project
         </h1>
         <p className="mt-2 text-sm sm:text-base text-slate-600 leading-relaxed">
-          Paste your client&apos;s project request below. BriefReady will classify
-          requirements, verify verbatim evidence, calculate a Health Score, and surface risks.
+          Paste your client&apos;s project request below. BriefReady uses live Gemini AI and
+          backend evidence verification to classify requirements, calculate a Health Score,
+          and surface risks.
         </p>
       </motion.div>
 
       {health && !health.aiConfigured && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5 flex items-start gap-3">
-          <Info className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3.5 flex items-start gap-3"
+        >
+          <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
           <div className="text-sm text-amber-950">
-            <p className="font-semibold">Demo Mode Available (AI API Key Not Configured)</p>
+            <p className="font-semibold">AI Provider Not Configured on Server</p>
             <p className="mt-0.5 text-amber-900">
-              Live AI analysis requires <code className="font-mono text-xs">GEMINI_API_KEY</code>{" "}
-              on the server. Load the <strong>Example Input</strong> to run the full workflow in
-              clearly labelled Demo Mode.
+              Set <code className="font-mono text-xs font-semibold">GEMINI_API_KEY</code> (and
+              optionally <code className="font-mono text-xs font-semibold">GEMINI_MODEL</code>)
+              in your deployment environment variables and redeploy to run live AI analyses.
             </p>
           </div>
         </div>
@@ -185,22 +187,22 @@ export function AnalyzeInputPage() {
             if (analyzeError) clearError();
           }}
           disabled={isAnalyzing}
-          placeholder="Example: I need a modern e-commerce website for my clothing business. It should be fast and user-friendly. Complete it as soon as possible."
+          placeholder="Paste a real client project description, email, or discovery note here..."
           className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500 transition-colors"
         />
 
-        {/* Quick Test Presets */}
+        {/* Prompt Fill Helpers (sends real request to live AI) */}
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500">
-          <span className="font-medium text-slate-600">Test scenarios:</span>
-          {PRESET_SAMPLES.map((sample) => (
+          <span className="font-medium text-slate-600">Example prompts:</span>
+          {PRESET_PROMPTS.map((preset) => (
             <button
-              key={sample.label}
+              key={preset.label}
               type="button"
               disabled={isAnalyzing}
-              onClick={() => handleLoadExample(sample.text)}
+              onClick={() => handleLoadPromptText(preset.text)}
               className="text-blue-700 hover:underline underline-offset-2 font-medium cursor-pointer disabled:opacity-50"
             >
-              {sample.label}
+              {preset.label}
             </button>
           ))}
         </div>
@@ -216,7 +218,7 @@ export function AnalyzeInputPage() {
           </div>
         )}
 
-        {/* Backend Error */}
+        {/* Backend Error (Real HTTP Error + Retry) */}
         {analyzeError && (
           <div
             role="alert"
@@ -224,23 +226,26 @@ export function AnalyzeInputPage() {
           >
             <div className="flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{analyzeError.message}</span>
-            </div>
-            {analyzeError.demoAvailable && (
-              <div className="pl-6">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInputText(EXAMPLE_INPUT);
-                    handleAnalyze(true);
-                  }}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer transition-colors"
-                >
-                  <span>Load Sample Test &amp; Run Demo Mode</span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
+              <div className="space-y-1">
+                <p className="font-semibold text-rose-950">
+                  Analysis Failed
+                  {analyzeError.status ? ` (HTTP ${analyzeError.status})` : ""}
+                  {analyzeError.code ? ` · ${analyzeError.code}` : ""}
+                </p>
+                <p>{analyzeError.message}</p>
               </div>
-            )}
+            </div>
+            <div className="pl-6">
+              <button
+                type="button"
+                onClick={handleAnalyze}
+                disabled={isAnalyzing}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Retry Live AI Analysis</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -257,7 +262,7 @@ export function AnalyzeInputPage() {
                   aria-hidden="true"
                 />
                 <span className="text-sm font-semibold text-slate-900">
-                  Analyzing Project Brief...
+                  Running Live Gemini AI Analysis...
                 </span>
               </div>
               <span className="text-xs font-mono text-blue-700 tabular-nums">
@@ -311,12 +316,12 @@ export function AnalyzeInputPage() {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => handleLoadExample(EXAMPLE_INPUT)}
+              onClick={() => handleLoadPromptText(EXAMPLE_PROMPT)}
               disabled={isAnalyzing}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               <Sparkles className="w-4 h-4 text-blue-700" aria-hidden="true" />
-              <span>Example Input</span>
+              <span>Paste Example Text</span>
             </button>
 
             <button
@@ -332,7 +337,7 @@ export function AnalyzeInputPage() {
 
           <button
             type="button"
-            onClick={() => handleAnalyze(false)}
+            onClick={handleAnalyze}
             disabled={isAnalyzing}
             className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
@@ -380,8 +385,7 @@ export function AnalyzeInputPage() {
                   </p>
                   <p className="text-xs text-slate-500 tabular-nums">
                     Health {entry.analysis.healthScore.score}/100 ·{" "}
-                    {entry.analysis.requirements.length} requirements ·{" "}
-                    {entry.analysis.mode === "demo" ? "Demo Mode" : "Live AI"}
+                    {entry.analysis.requirements.length} requirements · Live AI
                   </p>
                 </div>
 
@@ -418,8 +422,8 @@ export function AnalyzeInputPage() {
           <strong className="font-semibold text-slate-900">
             Privacy &amp; Evidence Policy:
           </strong>{" "}
-          Your submitted text is processed via a secure backend route solely to perform this
-          analysis and is never stored permanently in a database.
+          Your submitted text is processed via a secure server-side Gemini API route solely to
+          perform this analysis and is never stored permanently in a database.
         </div>
       </div>
     </div>

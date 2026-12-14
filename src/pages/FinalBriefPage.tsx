@@ -6,7 +6,7 @@ import type { FinalBriefSections } from "../shared/types";
 interface ListSectionConfig {
   key: Exclude<
     keyof FinalBriefSections,
-    "projectTitle" | "executiveSummary" | "overview"
+    "projectTitle" | "executiveSummary" | "overview" | "objective"
   >;
   number: string;
   title: string;
@@ -90,7 +90,7 @@ const LIST_SECTIONS: ListSectionConfig[] = [
 
 export function formatBriefAsPlainText(
   editedBrief: FinalBriefSections,
-  mode: "live-ai" | "demo"
+  _mode?: "live-ai"
 ): string {
   const formatBullets = (arr: string[]) =>
     arr.filter((s) => s.trim()).length > 0
@@ -99,7 +99,7 @@ export function formatBriefAsPlainText(
 
   return [
     `PROJECT TITLE: ${editedBrief.projectTitle}`,
-    `Source Mode: ${mode === "demo" ? "Sample Demo Mode" : "Live AI Verified"}`,
+    `Source Mode: Live AI Verified`,
     `====================================================================`,
     "",
     "1. PROJECT OVERVIEW",
