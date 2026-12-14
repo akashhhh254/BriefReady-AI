@@ -11,7 +11,17 @@ import { normalizeTextForMatch, validateAndVerifyAnalysis } from "./server/valid
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolvePort(): number {
+  if (process.env.PORT) return Number(process.env.PORT);
+  const idx = process.argv.indexOf("--port");
+  if (idx !== -1 && process.argv[idx + 1]) {
+    const parsed = Number(process.argv[idx + 1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 3000;
+}
+
+const PORT = resolvePort();
 const MAX_INPUT_LENGTH = 8000;
 
 async function createServer() {
@@ -234,6 +244,14 @@ async function createServer() {
     }
   });
 
+  // Unknown /api/* routes should always return structured JSON 404
+  app.use("/api", (_req, res) => {
+    res.status(404).json({
+      error: "Requested BriefReady API endpoint was not found.",
+      code: "API_NOT_FOUND",
+    });
+  });
+
   // Serve Vite dev middleware in development or static dist/ in production
   const distDir = path.resolve(__dirname, "dist");
   const isProd = process.env.NODE_ENV === "production" && fs.existsSync(distDir);
@@ -247,7 +265,7 @@ async function createServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static(distDir));
-    app.get("/{*path}", (_req, res) => {
+    app.get("*", (_req, res) => {
       res.sendFile(path.join(distDir, "index.html"));
     });
   }

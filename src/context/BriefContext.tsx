@@ -238,10 +238,28 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!response.ok || !data) {
+        if (options?.useDemo && response.status === 404) {
+          const { buildClientFallbackSample } = await import("../shared/sampleFallback");
+          const demoResult = buildClientFallbackSample(input);
+          const newEntry: SessionEntry = {
+            analysis: demoResult,
+            editedBrief: structuredClone(demoResult.finalBrief),
+          };
+          setHistory((prev) => [newEntry, ...prev].slice(0, 15));
+          setActiveId(demoResult.id);
+          setDraftInput(demoResult.originalInput);
+          showToast("Sample Demo analysis loaded.", "info");
+          return true;
+        }
+
+        const fallbackMsg =
+          response.status === 404
+            ? "The BriefReady analysis API (/api/analyze) returned HTTP 404. Verify the full-stack server is running, or load Sample Demo Mode below."
+            : `Server returned HTTP ${response.status} while analyzing the request.`;
+
         setAnalyzeError({
           message:
-            (typeof data?.error === "string" && data.error) ||
-            `Server returned HTTP ${response.status} while analyzing the request.`,
+            (typeof data?.error === "string" && data.error) || fallbackMsg,
           demoAvailable:
             typeof data?.demoAvailable === "boolean" ? data.demoAvailable : true,
         });
