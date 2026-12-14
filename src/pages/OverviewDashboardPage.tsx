@@ -326,7 +326,7 @@ export function OverviewDashboardPage() {
           <div className="flex items-center gap-2">
             <Lightbulb className="w-4 h-4 text-amber-600" aria-hidden="true" />
             <h2 className="text-lg font-display font-bold text-slate-900">
-              Key AI Recommendations
+              System Recommendations
             </h2>
           </div>
           <Link

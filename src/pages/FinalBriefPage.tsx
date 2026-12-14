@@ -77,8 +77,8 @@ const LIST_SECTIONS: ListSectionConfig[] = [
   {
     key: "aiRecommendations",
     number: "13",
-    title: "AI Recommendations",
-    subtitle: "Advisory next steps—kept strictly separate from confirmed requirements.",
+    title: "System Recommendations",
+    subtitle: "Rule-based advisory next steps—kept strictly separate from confirmed requirements.",
   },
   {
     key: "nextSteps",
@@ -90,7 +90,7 @@ const LIST_SECTIONS: ListSectionConfig[] = [
 
 export function formatBriefAsPlainText(
   editedBrief: FinalBriefSections,
-  _mode?: "live-ai"
+  _mode?: "briefready-engine"
 ): string {
   const formatBullets = (arr: string[]) =>
     arr.filter((s) => s.trim()).length > 0
@@ -99,7 +99,7 @@ export function formatBriefAsPlainText(
 
   return [
     `PROJECT TITLE: ${editedBrief.projectTitle}`,
-    `Source Mode: Live AI Verified`,
+    `Source Mode: BriefReady Intelligence Engine Verified`,
     `====================================================================`,
     "",
     "1. PROJECT OVERVIEW",

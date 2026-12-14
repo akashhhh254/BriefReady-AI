@@ -1,5 +1,15 @@
 import React, { useState } from "react";
-import { Check, Copy, Edit3, Plus, Save, Trash2, X } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Edit3,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useBrief } from "../context/BriefContext";
 import { PriorityBadge } from "../components/StatusIndicators";
 import type { ClientQuestion, QuestionPriority } from "../shared/types";
@@ -9,9 +19,11 @@ type PriorityFilter = "all" | QuestionPriority;
 export function ClientQuestionsPage() {
   const {
     analysis,
+    isAnalyzing,
     updateQuestion,
     addCustomQuestion,
     deleteQuestion,
+    reanalyzeWithAnswers,
     showToast,
   } = useBrief();
 
@@ -59,6 +71,7 @@ export function ClientQuestionsPage() {
   const highCount = sortedQuestions.filter((q) => q.priority === "high").length;
   const mediumCount = sortedQuestions.filter((q) => q.priority === "medium").length;
   const lowCount = sortedQuestions.filter((q) => q.priority === "low").length;
+  const answeredCount = sortedQuestions.filter((q) => (q.answer ?? "").trim().length > 0).length;
 
   const startEditing = (q: ClientQuestion) => {
     setEditingId(q.id);
@@ -130,11 +143,11 @@ export function ClientQuestionsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-display font-bold tracking-tight text-slate-900">
-            Smart Client Question Generator
+            Interactive Client Questionnaire
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Edit questions, record client answers, add custom items, and copy prioritized
-            questions for your discovery email.
+            Record client answers below and click Apply Answers &amp; Re-Analyze to update
+            confirmed requirements, Health Score, risks, and the final brief.
           </p>
         </div>
 
@@ -152,11 +165,11 @@ export function ClientQuestionsPage() {
             type="button"
             onClick={handleCopyAll}
             disabled={visibleQuestions.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             {copiedAll ? (
               <>
-                <Check className="w-4 h-4 text-emerald-200" aria-hidden="true" />
+                <Check className="w-4 h-4 text-emerald-600" aria-hidden="true" />
                 <span>Copied All</span>
               </>
             ) : (
@@ -165,6 +178,22 @@ export function ClientQuestionsPage() {
                 <span>Copy All Questions</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void reanalyzeWithAnswers()}
+            disabled={isAnalyzing || answeredCount === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+          >
+            {isAnalyzing ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>
+              Apply Answers &amp; Re-Analyze ({answeredCount})
+            </span>
           </button>
         </div>
       </div>
@@ -281,6 +310,10 @@ export function ClientQuestionsPage() {
             </button>
           ))}
         </div>
+
+        <span className="text-xs font-mono text-slate-500 tabular-nums">
+          {answeredCount} of {sortedQuestions.length} answered
+        </span>
       </div>
 
       {/* Questions List */}
@@ -292,6 +325,10 @@ export function ClientQuestionsPage() {
         <div className="space-y-4">
           {visibleQuestions.map((q, index) => {
             const isEditing = editingId === q.id;
+            const answerType = q.suggestedAnswerType || "text";
+            const options = q.answerOptions || [];
+            const currentAns = q.answer || "";
+
             return (
               <article
                 key={q.id}
@@ -446,21 +483,58 @@ export function ClientQuestionsPage() {
                         </p>
                       </div>
 
-                      <div>
+                      <div className="space-y-2">
                         <label
                           htmlFor={`answer-${q.id}`}
-                          className="block text-xs font-medium text-slate-500 mb-1"
+                          className="block text-xs font-medium text-slate-500"
                         >
-                          Client Answer (Optional — included in exported brief &amp; PDF)
+                          Client Answer (Recorded separately from original request)
                         </label>
+
+                        {answerType === "select" && options.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {options.map((opt) => {
+                              const selected = currentAns === opt;
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() =>
+                                    updateQuestion(q.id, { answer: selected ? "" : opt })
+                                  }
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                                    selected
+                                      ? "bg-blue-700 text-white border-blue-700"
+                                      : "bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-300"
+                                  }`}
+                                >
+                                  {opt}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         <input
                           id={`answer-${q.id}`}
-                          type="text"
-                          value={q.answer || ""}
+                          type={
+                            answerType === "date"
+                              ? "date"
+                              : answerType === "number"
+                                ? "number"
+                                : "text"
+                          }
+                          value={currentAns}
                           onChange={(e) =>
                             updateQuestion(q.id, { answer: e.target.value })
                           }
-                          placeholder="Record the client's response once received..."
+                          placeholder={
+                            answerType === "number"
+                              ? "Enter quantity (e.g., 150)..."
+                              : answerType === "select"
+                                ? "Select an option above or type a custom client answer..."
+                                : "Record the client's response..."
+                          }
                           className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
                       </div>

@@ -346,15 +346,15 @@ export async function generateProjectReportPdf(
     drawCoverStat(
       PAGE_MARGIN + colW + 10,
       boxY + 18,
-      "Analysis Mode",
-      "Live AI Verified",
+      "Analysis Engine",
+      "BriefReady Engine",
       COLORS.blue
     );
 
     drawCoverStat(
       PAGE_MARGIN + 18,
       boxY + 68,
-      "Project Health Score (Indicative)",
+      "Health Score (Rule-Based)",
       `${analysis.healthScore.score} / 100`,
       analysis.healthScore.score >= 70
         ? COLORS.emerald
@@ -381,7 +381,7 @@ export async function generateProjectReportPdf(
       .fontSize(8.5)
       .fillColor(COLORS.slate500)
       .text(
-        "Notice: Confirmed requirements are verified verbatim against the original client request. Indicative AI scores and recommendations are separated from client-confirmed facts.",
+        "Notice: Confirmed requirements are verified verbatim against the original client request (or separately labeled Client Answers). Rule-based scores and system recommendations are separated from client-confirmed facts.",
         PAGE_MARGIN,
         742,
         { width: CONTENT_WIDTH, lineGap: 2 }
@@ -405,7 +405,7 @@ export async function generateProjectReportPdf(
 
     drawSubHeading(
       doc,
-      `04. Project Health Score: ${analysis.healthScore.score} / 100 (Indicative AI Assessment)`
+      `04. Project Health Score: ${analysis.healthScore.score} / 100 (Rule-Based Assessment)`
     );
     drawBodyParagraph(doc, analysis.healthScore.interpretation);
 
@@ -591,7 +591,7 @@ export async function generateProjectReportPdf(
     drawSectionHeading(
       doc,
       "Sections 11–13",
-      "Risk Assessment, Priority Matrix & AI Recommendations"
+      "Risk Assessment, Priority Matrix & System Recommendations"
     );
 
     drawSubHeading(doc, "11. Risk Assessment");
@@ -658,7 +658,7 @@ export async function generateProjectReportPdf(
       `Complexity Classification: ${analysis.complexity.level} — ${analysis.complexity.summary}`
     );
 
-    drawSubHeading(doc, "13. AI Recommendations (Advisory)");
+    drawSubHeading(doc, "13. System Recommendations (Advisory)");
     drawBulletList(doc, editedBrief.aiRecommendations);
 
     // =========================================================================

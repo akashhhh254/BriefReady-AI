@@ -1,17 +1,13 @@
-import type { IncomingMessage, ServerResponse } from "http";
-import {
-  AnalyzerHttpError,
-  analyzeWithGemini,
-  FALLBACK_AI_MODEL,
-  getConfiguredModel,
-  isGeminiConfigured,
-} from "./analyzer.ts";
+import type { IncomingMessage } from "http";
+import type { ClientAnswerInput } from "../src/shared/types.ts";
+import { analyzeProjectRequest, EngineHttpError } from "./engine/analysisEngine.ts";
 import { generateProjectReportPdf } from "./pdfExport.ts";
 import { validateAndVerifyAnalysis } from "./validation.ts";
 
-export const MIN_INPUT_LENGTH = 10;
+export const MIN_INPUT_LENGTH = 5;
 export const MAX_INPUT_LENGTH = 8000;
-export const REQUEST_TIMEOUT_MS = 45000;
+export const REQUEST_TIMEOUT_MS = 15000;
+export const ENGINE_VERSION = "2.0.0";
 
 export interface ApiRequestLike {
   method?: string;
@@ -30,9 +26,9 @@ export interface ApiResponseLike {
   statusCode?: number;
 }
 
-// Lightweight in-memory per-instance rate limiter (25 requests per 60s per client IP)
+// Lightweight in-memory per-instance rate limiter (60 requests per 60s per client IP)
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 25;
+const RATE_LIMIT_MAX_REQUESTS = 60;
 const rateBuckets = new Map<string, number[]>();
 
 function getClientIp(req: ApiRequestLike): string {
@@ -115,7 +111,7 @@ export async function parseJsonBody(
           return parsed as Record<string, unknown>;
         }
       } catch {
-        throw new AnalyzerHttpError(400, "INVALID_JSON", "Request body must be valid JSON.");
+        throw new EngineHttpError(400, "INVALID_JSON", "Request body must be valid JSON.");
       }
     }
   }
@@ -132,7 +128,7 @@ export async function parseJsonBody(
       total += buf.length;
       if (total > maxBytes) {
         reject(
-          new AnalyzerHttpError(
+          new EngineHttpError(
             413,
             "PAYLOAD_TOO_LARGE",
             "Request body exceeds maximum allowed size."
@@ -144,7 +140,7 @@ export async function parseJsonBody(
     });
     req.on!("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on!("error", () =>
-      reject(new AnalyzerHttpError(400, "INVALID_REQUEST_BODY", "Unable to read request body."))
+      reject(new EngineHttpError(400, "INVALID_REQUEST_BODY", "Unable to read request body."))
     );
   });
 
@@ -152,13 +148,35 @@ export async function parseJsonBody(
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new AnalyzerHttpError(400, "INVALID_JSON", "Request body must be a JSON object.");
+      throw new EngineHttpError(400, "INVALID_JSON", "Request body must be a JSON object.");
     }
     return parsed as Record<string, unknown>;
   } catch (err) {
-    if (err instanceof AnalyzerHttpError) throw err;
-    throw new AnalyzerHttpError(400, "INVALID_JSON", "Request body contains invalid JSON.");
+    if (err instanceof EngineHttpError) throw err;
+    throw new EngineHttpError(400, "INVALID_JSON", "Request body contains invalid JSON.");
   }
+}
+
+function sanitizeClientAnswers(raw: unknown): ClientAnswerInput[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ClientAnswerInput[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const answer = typeof obj.answer === "string" ? obj.answer.trim().slice(0, 1000) : "";
+    if (!answer) continue;
+    out.push({
+      id: typeof obj.id === "string" ? obj.id.slice(0, 80) : `ans-${out.length + 1}`,
+      question: typeof obj.question === "string" ? obj.question.slice(0, 400) : "",
+      relatedRequirement:
+        typeof obj.relatedRequirement === "string"
+          ? obj.relatedRequirement.slice(0, 200)
+          : "Clarification",
+      answer,
+      ...(typeof obj.answerType === "string" ? { answerType: obj.answerType.slice(0, 40) } : {}),
+    });
+  }
+  return out;
 }
 
 export async function handleHealth(req: ApiRequestLike, res: ApiResponseLike): Promise<void> {
@@ -168,20 +186,14 @@ export async function handleHealth(req: ApiRequestLike, res: ApiResponseLike): P
     return;
   }
   setApiSecurityHeaders(res);
-  const aiConfigured = isGeminiConfigured();
   res.status(200).json({
     success: true,
-    status: aiConfigured ? "healthy" : "degraded",
+    status: "healthy",
     backend: "online",
-    aiProvider: aiConfigured ? "configured" : "not_configured",
-    aiConfigured,
-    model: getConfiguredModel(),
-    ...(!aiConfigured
-      ? {
-          message:
-            "Backend is online, but GEMINI_API_KEY is not configured on the server.",
-        }
-      : {}),
+    engine: "BriefReady Intelligence Engine",
+    externalApiDependency: false,
+    version: ENGINE_VERSION,
+    message: "BriefReady Intelligence Engine is online with zero external AI dependencies.",
     timestamp: new Date().toISOString(),
   });
 }
@@ -196,17 +208,24 @@ export async function handleConfigStatus(
     return;
   }
   setApiSecurityHeaders(res);
-  const aiConfigured = isGeminiConfigured();
   res.status(200).json({
     success: true,
     backend: "online",
     environment: process.env.VERCEL_ENV || process.env.NODE_ENV || "development",
-    ai: {
-      provider: "google-gemini",
-      configured: aiConfigured,
-      model: getConfiguredModel(),
-      fallbackModel: FALLBACK_AI_MODEL,
-      envVarsRequired: ["GEMINI_API_KEY", "GEMINI_MODEL"],
+    engine: {
+      name: "BriefReady Intelligence Engine",
+      mode: "standalone",
+      externalApiDependency: false,
+      version: ENGINE_VERSION,
+      capabilities: [
+        "15-domain requirement extraction",
+        "Ambiguity & contradiction detection",
+        "Strict verbatim evidence verification",
+        "6-dimension deterministic Health Score",
+        "Client clarification re-analysis",
+        "17-section executive PDF export",
+      ],
+      envVarsRequired: [],
     },
     limits: {
       minInputLength: MIN_INPUT_LENGTH,
@@ -241,6 +260,7 @@ export async function handleAnalyze(req: ApiRequestLike, res: ApiResponseLike): 
     const body = await parseJsonBody(req);
     const rawInput = typeof body.input === "string" ? body.input : "";
     const input = rawInput.trim();
+    const clientAnswers = sanitizeClientAnswers(body.clientAnswers);
 
     if (!input) {
       sendError(
@@ -272,11 +292,11 @@ export async function handleAnalyze(req: ApiRequestLike, res: ApiResponseLike): 
       return;
     }
 
-    const analysis = await analyzeWithGemini(input);
+    const analysis = analyzeProjectRequest(input, clientAnswers);
     setApiSecurityHeaders(res);
     res.status(200).json(analysis);
   } catch (err) {
-    if (err instanceof AnalyzerHttpError) {
+    if (err instanceof EngineHttpError) {
       sendError(res, err.status, err.code, err.message);
       return;
     }
@@ -331,7 +351,7 @@ export async function handleValidate(req: ApiRequestLike, res: ApiResponseLike):
     setApiSecurityHeaders(res);
     res.status(200).json({
       success: true,
-      valid: outcome.valid,
+      valid: outcome.valid && outcome.downgradedCount === 0,
       errors: outcome.errors,
       warnings: outcome.warnings,
       downgradedCount: outcome.downgradedCount,
@@ -339,7 +359,7 @@ export async function handleValidate(req: ApiRequestLike, res: ApiResponseLike):
       verifiedAnalysis: outcome.analysis,
     });
   } catch (err) {
-    if (err instanceof AnalyzerHttpError) {
+    if (err instanceof EngineHttpError) {
       sendError(res, err.status, err.code, err.message);
       return;
     }
@@ -446,7 +466,7 @@ export async function handleExportPdf(req: ApiRequestLike, res: ApiResponseLike)
     res.status(200);
     sendBinary(res, pdfBuffer);
   } catch (err) {
-    if (err instanceof AnalyzerHttpError) {
+    if (err instanceof EngineHttpError) {
       sendError(res, err.status, err.code, err.message);
       return;
     }

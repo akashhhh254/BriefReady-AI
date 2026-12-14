@@ -57,7 +57,7 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
     (location.pathname.startsWith("/workspace/evidence")
       ? { to: "/workspace/evidence", label: "Evidence Verification", icon: ListChecks }
       : location.pathname.startsWith("/workspace/recommendations")
-        ? { to: "/workspace/recommendations", label: "AI Recommendations", icon: ShieldAlert }
+        ? { to: "/workspace/recommendations", label: "System Recommendations", icon: ShieldAlert }
         : NAV_ITEMS[0]);
 
   const routeNeedsAnalysis = !NO_ANALYSIS_REQUIRED_ROUTES.some((prefix) =>
@@ -90,12 +90,12 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
                 {editedBrief.projectTitle || analysis.projectTitle}
               </p>
               <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
-                Health {analysis.healthScore.score}/100 · Live AI Verified
+                Health {analysis.healthScore.score}/100 · BriefReady Engine
               </p>
             </>
           ) : (
             <p className="mt-1 text-xs text-slate-500">
-              No active brief yet. Start a new live AI analysis.
+              No active brief yet. Start a new project analysis.
             </p>
           )}
         </div>
@@ -307,7 +307,7 @@ export function WorkspaceLayout({ children }: { children?: React.ReactNode }) {
                 </h1>
                 <p className="mt-2 text-sm text-slate-600 leading-relaxed">
                   Start a new analysis by pasting your client&apos;s project request to run
-                  real AI requirement extraction, evidence verification, and PDF report
+                  automated requirement extraction, evidence verification, and PDF report
                   generation.
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">

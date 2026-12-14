@@ -13,8 +13,7 @@ import { useBrief } from "../context/BriefContext";
 
 const FUTURE_MODULES = [
   "Multiple project templates",
-  "AI Scope Change Analyzer",
-  "Client Answer Integration",
+  "Scope Change Analyzer",
   "Project Proposal Generator",
   "Project Cost Estimation Assistant",
   "Timeline Planning Assistant",
@@ -41,7 +40,7 @@ export function SettingsPage() {
     setChecking(true);
     await refreshHealth();
     setChecking(false);
-    showToast("Server and AI configuration status refreshed.", "info");
+    showToast("Server and BriefReady Engine status refreshed.", "info");
   };
 
   return (
@@ -51,8 +50,8 @@ export function SettingsPage() {
           Workspace Settings
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Configure PDF report cover preferences, verify backend AI readiness, and manage
-          temporary browser session storage.
+          Configure PDF report cover preferences, verify the built-in analysis engine status,
+          and manage temporary browser session storage.
         </p>
       </div>
 
@@ -127,17 +126,17 @@ export function SettingsPage() {
         </label>
       </section>
 
-      {/* Server & AI Connection Check */}
+      {/* Server & Built-In Engine Status */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Server className="w-5 h-5 text-blue-700" aria-hidden="true" />
             <div>
               <h2 className="text-base font-display font-bold text-slate-900">
-                Analysis Server &amp; AI Status
+                Analysis Server &amp; Engine Status
               </h2>
               <p className="text-xs text-slate-500">
-                Live AI keys are managed securely on the server—never exposed in browser code.
+                Independent rule-based NLP analysis engine—zero external AI API keys required.
               </p>
             </div>
           </div>
@@ -172,16 +171,10 @@ export function SettingsPage() {
             )}
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-            <p className="text-xs text-slate-500">Gemini AI Provider</p>
-            {health?.aiConfigured ? (
-              <p className="mt-1 text-sm font-semibold text-emerald-700">
-                Configured ({health.model})
-              </p>
-            ) : (
-              <p className="mt-1 text-sm font-semibold text-amber-800">
-                Not Configured (Set GEMINI_API_KEY)
-              </p>
-            )}
+            <p className="text-xs text-slate-500">Analysis Engine</p>
+            <p className="mt-1 text-sm font-semibold text-emerald-700">
+              {health?.engine || "BriefReady Intelligence Engine"} (Standalone)
+            </p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
             <p className="text-xs text-slate-500">Session Storage</p>
@@ -201,7 +194,7 @@ export function SettingsPage() {
               Temporary Browser Session Privacy
             </h2>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-600">
-              BriefReady MVP keeps analyses only in your active browser tab session. Clear all
+              BriefReady keeps analyses only in your active browser tab session. Clear all
               history and draft edits anytime.
             </p>
           </div>

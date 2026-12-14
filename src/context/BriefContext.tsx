@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import type {
   AnalysisResult,
+  ClientAnswerInput,
   ClientQuestion,
   ConfigStatusResponse,
   DeliverableItem,
@@ -46,7 +47,8 @@ interface BriefContextValue {
   toasts: ToastItem[];
   showToast: (message: string, type?: ToastItem["type"]) => void;
   dismissToast: (id: string) => void;
-  runAnalysis: (input: string) => Promise<boolean>;
+  runAnalysis: (input: string, clientAnswers?: ClientAnswerInput[]) => Promise<boolean>;
+  reanalyzeWithAnswers: () => Promise<boolean>;
   selectHistoryAnalysis: (id: string) => void;
   deleteHistoryAnalysis: (id: string) => void;
   revalidateAnalysis: () => Promise<{ valid: boolean; message: string }>;
@@ -73,9 +75,9 @@ interface BriefContextValue {
 
 const BriefContext = createContext<BriefContextValue | undefined>(undefined);
 
-const SESSION_HISTORY_KEY = "briefready_session_history_v4";
-const SESSION_ACTIVE_KEY = "briefready_session_active_v4";
-const SESSION_PREFS_KEY = "briefready_session_prefs_v4";
+const SESSION_HISTORY_KEY = "briefready_session_history_v5";
+const SESSION_ACTIVE_KEY = "briefready_session_active_v5";
+const SESSION_PREFS_KEY = "briefready_session_prefs_v5";
 
 const DEFAULT_PREFERENCES: WorkspacePreferences = {
   preparedBy: "",
@@ -112,13 +114,6 @@ function extractApiError(
         code: "INVALID_INPUT",
         message: "Invalid project request input. Please check your text and try again.",
       };
-    case 401:
-      return {
-        status,
-        code: "AI_CREDENTIALS_INVALID",
-        message:
-          "AI provider credentials are missing or invalid. Configure GEMINI_API_KEY on the server.",
-      };
     case 404:
       return {
         status,
@@ -129,9 +124,9 @@ function extractApiError(
     case 422:
       return {
         status,
-        code: "INVALID_AI_OUTPUT",
+        code: "INVALID_ANALYSIS_OUTPUT",
         message:
-          "The AI model returned an invalid structure that failed schema validation. Please retry.",
+          "The analysis payload failed schema validation. Please check your input and retry.",
       };
     case 429:
       return {
@@ -139,17 +134,11 @@ function extractApiError(
         code: "RATE_LIMIT_EXCEEDED",
         message: "Rate limit reached. Please wait a moment before retrying analysis.",
       };
-    case 503:
-      return {
-        status,
-        code: "AI_SERVICE_UNAVAILABLE",
-        message: "The AI analysis service is temporarily unavailable. Please retry shortly.",
-      };
     case 504:
       return {
         status,
         code: "REQUEST_TIMEOUT",
-        message: "The AI analysis request timed out. Please retry with a concise prompt.",
+        message: "The analysis request timed out. Please retry.",
       };
     default:
       return {
@@ -183,7 +172,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       if (!saved) return [];
       const parsed = JSON.parse(saved) as SessionEntry[];
       return Array.isArray(parsed)
-        ? parsed.filter((e) => e?.analysis?.mode === "live-ai")
+        ? parsed.filter((e) => e?.analysis?.mode === "briefready-engine")
         : [];
     } catch {
       return [];
@@ -301,14 +290,20 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const postAnalyze = async (input: string): Promise<Response> => {
+  const postAnalyze = async (
+    input: string,
+    clientAnswers?: ClientAnswerInput[]
+  ): Promise<Response> => {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55000);
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
     try {
       return await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ input }),
+        body: JSON.stringify({
+          input,
+          ...(clientAnswers && clientAnswers.length > 0 ? { clientAnswers } : {}),
+        }),
         signal: controller.signal,
       });
     } finally {
@@ -316,12 +311,15 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const runAnalysis = async (input: string): Promise<boolean> => {
+  const runAnalysis = async (
+    input: string,
+    clientAnswers?: ClientAnswerInput[]
+  ): Promise<boolean> => {
     setIsAnalyzing(true);
     setAnalyzeError(null);
 
     try {
-      const response = await postAnalyze(input);
+      const response = await postAnalyze(input, clientAnswers);
       const rawText = await response.text();
       let data: Record<string, unknown> | null = null;
       try {
@@ -353,7 +351,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       setHistory((prev) => [newEntry, ...prev].slice(0, 15));
       setActiveId(data.id);
       setDraftInput(data.originalInput);
-      showToast("Live AI project analysis completed and verified.", "success");
+      showToast("BriefReady requirement analysis completed and verified.", "success");
       return true;
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError";
@@ -361,9 +359,98 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
         status: isAbort ? 504 : 0,
         code: isAbort ? "REQUEST_TIMEOUT" : "NETWORK_ERROR",
         message: isAbort
-          ? "The analysis request timed out after 55 seconds. Please retry."
+          ? "The analysis request timed out. Please retry."
           : "Network error while contacting /api/analyze. Check your connection and try again.",
       });
+      return false;
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const reanalyzeWithAnswers = async (): Promise<boolean> => {
+    if (!activeEntry) return false;
+    const current = activeEntry.analysis;
+
+    const answeredList: ClientAnswerInput[] = current.clientQuestions
+      .filter((q) => (q.answer ?? "").trim().length > 0)
+      .map((q) => ({
+        id: q.id,
+        question: q.question,
+        relatedRequirement: q.relatedRequirement,
+        answer: (q.answer ?? "").trim(),
+        answerType: q.suggestedAnswerType,
+      }));
+
+    if (answeredList.length === 0) {
+      showToast("Enter at least one client answer before re-analyzing.", "info");
+      return false;
+    }
+
+    setIsAnalyzing(true);
+    setAnalyzeError(null);
+
+    try {
+      const response = await postAnalyze(current.originalInput, answeredList);
+      const rawText = await response.text();
+      let data: Record<string, unknown> | null = null;
+      try {
+        data = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        data = null;
+      }
+
+      if (!response.ok || !data || !isValidAnalysisResponse(data)) {
+        const err = extractApiError(data, response.status);
+        setAnalyzeError(err);
+        showToast(err.message, "error");
+        return false;
+      }
+
+      // Preserve user's custom questions, recorded answers, and custom deliverables
+      const answerMap = new Map(
+        current.clientQuestions.map((q) => [q.question.toLowerCase(), q.answer ?? ""])
+      );
+      const customQuestions = current.clientQuestions.filter((q) => q.isCustom);
+      const mergedQuestions: ClientQuestion[] = [
+        ...data.clientQuestions.map((q) => ({
+          ...q,
+          answer: q.answer || answerMap.get(q.question.toLowerCase()) || "",
+        })),
+        ...customQuestions,
+      ];
+
+      const customDeliverables = current.deliverables.filter((d) => d.isCustom);
+      const completedNames = new Set(
+        current.deliverables.filter((d) => d.completed).map((d) => d.name)
+      );
+      const mergedDeliverables: DeliverableItem[] = [
+        ...data.deliverables.map((d) => ({
+          ...d,
+          completed: completedNames.has(d.name),
+        })),
+        ...customDeliverables,
+      ];
+
+      const updatedAnalysis: AnalysisResult = {
+        ...data,
+        id: current.id,
+        clientQuestions: mergedQuestions,
+        deliverables: mergedDeliverables,
+      };
+
+      mutateActiveEntry(() => ({
+        analysis: updatedAnalysis,
+        editedBrief: structuredClone(updatedAnalysis.finalBrief),
+      }));
+
+      showToast(
+        `Updated brief with ${answeredList.length} client answer(s). Health Score: ${updatedAnalysis.healthScore.score}/100.`,
+        "success"
+      );
+      return true;
+    } catch {
+      showToast("Failed to re-analyze brief with client answers.", "error");
       return false;
     } finally {
       setIsAnalyzing(false);
@@ -440,7 +527,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
   ): FinalBriefSections => ({
     ...brief,
     clientQuestions: questions.map((q) => {
-      const ans = q.answer?.trim() ? ` — Answer: ${q.answer.trim()}` : "";
+      const ans = q.answer?.trim() ? ` — Client Answer: ${q.answer.trim()}` : "";
       return `[${q.priority.toUpperCase()}] ${q.question}${ans}`;
     }),
   });
@@ -471,6 +558,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
       relatedRequirement: relatedRequirement.trim() || "General Scope",
       reason: reason.trim() || "Added during project review.",
       priority,
+      suggestedAnswerType: "text",
       answer: "",
       isCustom: true,
     };
@@ -656,6 +744,7 @@ export function BriefProvider({ children }: { children: React.ReactNode }) {
         showToast,
         dismissToast,
         runAnalysis,
+        reanalyzeWithAnswers,
         selectHistoryAnalysis,
         deleteHistoryAnalysis,
         revalidateAnalysis,

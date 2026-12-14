@@ -10,18 +10,26 @@ export type QuestionPriority = "high" | "medium" | "low";
 
 export type ComplexityLevel = "Basic" | "Intermediate" | "Advanced";
 
+export type RequirementSource = "original-request" | "client-answer";
+
+export type SuggestedAnswerType = "text" | "date" | "number" | "select";
+
 export interface RequirementItem {
   id: string;
   name: string;
+  domain?: string;
   category: RequirementCategory;
   description: string;
   evidence: string | null;
   confidence: ConfidenceLevel;
   priority: PriorityLevel;
   riskLevel: RiskLevel;
+  riskScore?: number;
+  impactScore?: number;
   reason: string;
   recommendedClarification: string;
   evidenceVerified: boolean;
+  source?: RequirementSource;
   originalCategory?: RequirementCategory;
 }
 
@@ -47,6 +55,8 @@ export interface RiskItem {
   explanation: string;
   impact: string;
   priority: RiskLevel;
+  riskScore?: number;
+  impactScore?: number;
   suggestedResolution: string;
 }
 
@@ -70,8 +80,18 @@ export interface ClientQuestion {
   relatedRequirement: string;
   reason: string;
   priority: QuestionPriority;
+  suggestedAnswerType?: SuggestedAnswerType;
+  answerOptions?: string[];
   answer?: string;
   isCustom?: boolean;
+}
+
+export interface ClientAnswerInput {
+  id: string;
+  question: string;
+  relatedRequirement: string;
+  answer: string;
+  answerType?: string;
 }
 
 export interface DeliverableItem {
@@ -109,15 +129,25 @@ export interface ValidationReport {
   errors: string[];
 }
 
+export interface LanguageAssessment {
+  detectedLanguage: string;
+  confidence: number;
+  isMostlyEnglish: boolean;
+  warnings: string[];
+}
+
 export interface AnalysisResult {
   success: boolean;
   id: string;
   projectTitle: string;
+  projectType?: string;
   summary: string;
   originalInput: string;
-  mode: "live-ai";
+  mode: "briefready-engine";
   notice?: string;
   analyzedAt: string;
+  appliedAnswersCount?: number;
+  languageInfo?: LanguageAssessment;
   requirements: RequirementItem[];
   healthScore: ProjectHealthScore;
   risks: RiskItem[];
@@ -131,11 +161,11 @@ export interface AnalysisResult {
 
 export interface HealthResponse {
   success: boolean;
-  status: "healthy" | "degraded";
+  status: "healthy";
   backend: "online";
-  aiProvider: "configured" | "not_configured";
-  aiConfigured: boolean;
-  model: string;
+  engine: "BriefReady Intelligence Engine";
+  externalApiDependency: false;
+  version: string;
   message?: string;
   timestamp: string;
 }
@@ -144,11 +174,12 @@ export interface ConfigStatusResponse {
   success: boolean;
   backend: "online";
   environment: string;
-  ai: {
-    provider: "google-gemini";
-    configured: boolean;
-    model: string;
-    fallbackModel: string;
+  engine: {
+    name: "BriefReady Intelligence Engine";
+    mode: "standalone";
+    externalApiDependency: false;
+    version: string;
+    capabilities: string[];
     envVarsRequired: string[];
   };
   limits: {

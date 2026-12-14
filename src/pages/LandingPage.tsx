@@ -77,8 +77,8 @@ const WORKFLOW_STEPS = [
   },
   {
     step: "02",
-    title: "AI Understands Project",
-    detail: "Contextualizes domain, goals, complexity tier, and core project intent.",
+    title: "Engine Analyzes Context",
+    detail: "Identifies project type, business domain, complexity tier, and core project intent.",
   },
   {
     step: "03",
@@ -114,7 +114,7 @@ const WORKFLOW_STEPS = [
 
 const FEATURE_CARDS = [
   {
-    title: "AI Requirement Extraction",
+    title: "Automated Requirement Extraction",
     desc: "Parses messy client messages into clear functional, technical, and business items.",
     icon: Cpu,
   },
@@ -245,7 +245,7 @@ export function LandingPage() {
                 className="lg:col-span-6 flex flex-col justify-center"
               >
                 <p className="text-xs font-semibold tracking-wide text-blue-700 mb-3">
-                  BriefReady · AI Project Brief Analyzer
+                  BriefReady · Independent Project Brief Analyzer
                 </p>
 
                 <h1
@@ -258,7 +258,7 @@ export function LandingPage() {
                 <p className="mt-5 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
                   Transform vague client requests into structured requirements, identify
                   missing information, eliminate confusion, and generate professional project
-                  briefs with AI.
+                  briefs with an independent, zero-API-key analysis engine.
                 </p>
 
                 <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -453,10 +453,10 @@ export function LandingPage() {
                   integrations, and technical scope.
                 </p>
                 <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
-                  BriefReady was created to bridge that gap. Using structured AI analysis paired
-                  with strict backend evidence verification, it separates confirmed client
-                  statements from guesswork—making discovery faster, clearer, and fairer for
-                  everyone involved.
+                  BriefReady was created to bridge that gap. Using an independent NLP and
+                  rule-based analysis engine paired with strict verbatim evidence verification,
+                  it separates confirmed client statements from guesswork—making discovery
+                  faster, clearer, and reliable with zero external AI dependencies.
                 </p>
               </div>
 

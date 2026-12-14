@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { motion, useReducedMotion } from "motion/react";
 import {
   AlertCircle,
-  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -33,11 +32,11 @@ const PRESET_PROMPTS = [
 ];
 
 const ANALYSIS_STEPS = [
-  "Validating client request text",
-  "Sending request to Gemini AI backend (/api/analyze)",
-  "Extracting Confirmed, Unclear & Missing requirements",
+  "Normalizing and segmenting client request text",
+  "Extracting requirements across 15 project domains",
+  "Detecting ambiguities, missing specs, and contradictions",
   "Verifying verbatim evidence quotes on server",
-  "Generating risks, questions & 14-section project brief",
+  "Scoring Project Health and generating 14-section brief",
 ];
 
 export function AnalyzeInputPage() {
@@ -47,7 +46,6 @@ export function AnalyzeInputPage() {
     history,
     draftInput,
     setDraftInput,
-    health,
     isAnalyzing,
     analyzeError,
     clearError,
@@ -73,7 +71,7 @@ export function AnalyzeInputPage() {
       setActiveStepIdx((prev) =>
         prev < ANALYSIS_STEPS.length - 1 ? prev + 1 : prev
       );
-    }, 1100);
+    }, 350);
     return () => clearInterval(timer);
   }, [isAnalyzing]);
 
@@ -90,9 +88,9 @@ export function AnalyzeInputPage() {
       return;
     }
 
-    if (inputText.trim().length < 10) {
+    if (inputText.trim().length < 5) {
       setValidationError(
-        "Please enter at least 10 characters so the AI analyzer can identify requirements and gaps."
+        "Please enter at least 5 characters so the engine can identify requirements and gaps."
       );
       return;
     }
@@ -134,28 +132,11 @@ export function AnalyzeInputPage() {
           Let&apos;s Understand Your Project
         </h1>
         <p className="mt-2 text-sm sm:text-base text-slate-600 leading-relaxed">
-          Paste your client&apos;s project request below. BriefReady uses live Gemini AI and
-          backend evidence verification to classify requirements, calculate a Health Score,
-          and surface risks.
+          Paste your client&apos;s project request below. The independent BriefReady
+          Intelligence Engine classifies requirements, checks verbatim evidence, detects
+          conflicts, and calculates a deterministic Health Score without external AI APIs.
         </p>
       </motion.div>
-
-      {health && !health.aiConfigured && (
-        <div
-          role="alert"
-          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3.5 flex items-start gap-3"
-        >
-          <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="text-sm text-amber-950">
-            <p className="font-semibold">AI Provider Not Configured on Server</p>
-            <p className="mt-0.5 text-amber-900">
-              Set <code className="font-mono text-xs font-semibold">GEMINI_API_KEY</code> (and
-              optionally <code className="font-mono text-xs font-semibold">GEMINI_MODEL</code>)
-              in your deployment environment variables and redeploy to run live AI analyses.
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Input Card */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
@@ -191,7 +172,7 @@ export function AnalyzeInputPage() {
           className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500 transition-colors"
         />
 
-        {/* Prompt Fill Helpers (sends real request to live AI) */}
+        {/* Prompt Fill Helpers */}
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500">
           <span className="font-medium text-slate-600">Example prompts:</span>
           {PRESET_PROMPTS.map((preset) => (
@@ -243,13 +224,13 @@ export function AnalyzeInputPage() {
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Retry Live AI Analysis</span>
+                <span>Retry Analysis</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* Step-by-step AI Loading Indicator */}
+        {/* Step-by-step Engine Loading Indicator */}
         {isAnalyzing && (
           <div
             aria-live="polite"
@@ -262,7 +243,7 @@ export function AnalyzeInputPage() {
                   aria-hidden="true"
                 />
                 <span className="text-sm font-semibold text-slate-900">
-                  Running Live Gemini AI Analysis...
+                  Running BriefReady Intelligence Engine...
                 </span>
               </div>
               <span className="text-xs font-mono text-blue-700 tabular-nums">
@@ -276,7 +257,7 @@ export function AnalyzeInputPage() {
                 animate={{
                   width: `${Math.round(((activeStepIdx + 1) / ANALYSIS_STEPS.length) * 100)}%`,
                 }}
-                transition={{ duration: 0.35 }}
+                transition={{ duration: 0.25 }}
                 className="h-full bg-blue-700 rounded-full"
               />
             </div>
@@ -385,7 +366,7 @@ export function AnalyzeInputPage() {
                   </p>
                   <p className="text-xs text-slate-500 tabular-nums">
                     Health {entry.analysis.healthScore.score}/100 ·{" "}
-                    {entry.analysis.requirements.length} requirements · Live AI
+                    {entry.analysis.requirements.length} requirements · BriefReady Engine
                   </p>
                 </div>
 
@@ -420,10 +401,11 @@ export function AnalyzeInputPage() {
         <ShieldCheck className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
         <div className="text-xs sm:text-sm text-slate-600 leading-relaxed">
           <strong className="font-semibold text-slate-900">
-            Privacy &amp; Evidence Policy:
+            Zero-External-API Privacy Policy:
           </strong>{" "}
-          Your submitted text is processed via a secure server-side Gemini API route solely to
-          perform this analysis and is never stored permanently in a database.
+          Your submitted text is analyzed independently by the built-in BriefReady
+          Intelligence Engine—never sent to external third-party AI APIs and never stored
+          permanently in a database.
         </div>
       </div>
     </div>

@@ -13,8 +13,10 @@ import type {
   RecommendationItem,
   RequirementCategory,
   RequirementItem,
+  RequirementSource,
   RiskItem,
   RiskLevel,
+  SuggestedAnswerType,
 } from "../src/shared/types.ts";
 
 const VALID_CATEGORIES = new Set<string>(["confirmed", "unclear", "missing"]);
@@ -22,6 +24,7 @@ const VALID_CONFIDENCE = new Set<string>(["high", "medium", "low"]);
 const VALID_PRIORITY = new Set<string>(["high", "medium", "low", "none"]);
 const VALID_RISK = new Set<string>(["high", "medium", "low"]);
 const VALID_COMPLEXITY = new Set<string>(["Basic", "Intermediate", "Advanced"]);
+const VALID_ANSWER_TYPES = new Set<string>(["text", "date", "number", "select"]);
 
 const PRIORITY_RANK: Record<QuestionPriority, number> = {
   high: 0,
@@ -143,28 +146,40 @@ function deriveHealthScore(
       ? dimensions
       : [
           {
-            label: "Requirement Completeness",
-            score: ratioScore,
-            status: ratioScore >= 70 ? "strong" : ratioScore >= 40 ? "moderate" : "gap",
-            note: `${confirmedCount} of ${totalCount} identified requirements are explicitly confirmed.`,
-          },
-          {
             label: "Scope Clarity",
             score,
             status: score >= 70 ? "strong" : score >= 40 ? "moderate" : "gap",
             note: "Assessed from specificity of stated features and boundaries.",
           },
           {
+            label: "Requirement Completeness",
+            score: ratioScore,
+            status: ratioScore >= 70 ? "strong" : ratioScore >= 40 ? "moderate" : "gap",
+            note: `${confirmedCount} of ${totalCount} identified requirements are explicitly confirmed.`,
+          },
+          {
+            label: "Budget Clarity",
+            score: 0,
+            status: "gap",
+            note: "Requires commercial budget constraints.",
+          },
+          {
             label: "Deadline Clarity",
-            score: 25,
+            score: 0,
             status: "gap",
             note: "Requires verified launch milestone or delivery window.",
           },
           {
-            label: "Budget Clarity",
-            score: 20,
+            label: "Deliverable Clarity",
+            score: 30,
             status: "gap",
-            note: "Requires commercial budget constraints.",
+            note: "Deliverables inferred from project context.",
+          },
+          {
+            label: "Technical Specification Completeness",
+            score: 25,
+            status: "gap",
+            note: "Technical constraints require confirmation.",
           },
         ];
 
@@ -183,7 +198,7 @@ function deriveHealthScore(
     dimensions: fallbackDimensions,
     areasForImprovement,
     disclaimer:
-      "Indicative AI readiness assessment based solely on the clarity and completeness of the provided text—not a guaranteed prediction of project success.",
+      "Indicative rule-based assessment calculated by the BriefReady Intelligence Engine from the clarity and completeness of the provided text—not a guaranteed prediction of project success.",
   };
 }
 
@@ -232,6 +247,15 @@ export function validateAndVerifyAnalysis(
     };
   }
 
+  // Collect recorded client question answers to validate client-answer-sourced claims
+  const recordedAnswers = (obj.clientQuestions as unknown[])
+    .map((q) =>
+      q && typeof q === "object" && typeof (q as Record<string, unknown>).answer === "string"
+        ? normalizeTextForMatch(String((q as Record<string, unknown>).answer))
+        : ""
+    )
+    .filter((a) => a.length > 0);
+
   let downgradedCount = 0;
   let verifiedEvidenceCount = 0;
 
@@ -245,12 +269,14 @@ export function validateAndVerifyAnalysis(
     }
     const r = entry as Record<string, unknown>;
     const name = asNonEmptyString(r.name);
+    const domain = asNonEmptyString(r.domain);
     const rawCat = asNonEmptyString(r.category).toLowerCase();
     const description = asNonEmptyString(r.description) || name;
     const rawEvidence = asNonEmptyString(r.evidence);
     const rawConf = asNonEmptyString(r.confidence).toLowerCase();
     const rawPrio = asNonEmptyString(r.priority).toLowerCase();
     const rawRisk = asNonEmptyString(r.riskLevel).toLowerCase();
+    const rawSource = asNonEmptyString(r.source);
     let reason = asNonEmptyString(r.reason);
     let recommendedClarification = asNonEmptyString(r.recommendedClarification);
 
@@ -280,12 +306,21 @@ export function validateAndVerifyAnalysis(
           ? "low"
           : "medium";
 
+    const source: RequirementSource =
+      rawSource === "client-answer" ? "client-answer" : "original-request";
+
     let evidence: string | null = rawEvidence || null;
     let evidenceVerified = false;
     let originalCategory: RequirementCategory | undefined;
 
+    const isVerifiedClientAnswer =
+      source === "client-answer" &&
+      typeof evidence === "string" &&
+      evidence.startsWith("Client Answer (") &&
+      recordedAnswers.some((ans) => normalizeTextForMatch(evidence || "").includes(ans));
+
     if (category === "confirmed") {
-      if (isEvidenceInInput(evidence, originalInput)) {
+      if (isEvidenceInInput(evidence, originalInput) || isVerifiedClientAnswer) {
         evidenceVerified = true;
         verifiedEvidenceCount += 1;
         if (!reason) reason = "Explicitly stated in the client request.";
@@ -313,7 +348,7 @@ export function validateAndVerifyAnalysis(
       }
     } else if (category === "unclear") {
       if (evidence) {
-        if (isEvidenceInInput(evidence, originalInput)) {
+        if (isEvidenceInInput(evidence, originalInput) || isVerifiedClientAnswer) {
           evidenceVerified = true;
           verifiedEvidenceCount += 1;
         } else {
@@ -347,15 +382,19 @@ export function validateAndVerifyAnalysis(
     requirements.push({
       id: asNonEmptyString(r.id) || `req-${index + 1}`,
       name,
+      ...(domain ? { domain } : {}),
       category,
       description,
       evidence,
       confidence,
       priority,
       riskLevel,
+      ...(typeof r.riskScore === "number" ? { riskScore: clampScore(r.riskScore) } : {}),
+      ...(typeof r.impactScore === "number" ? { impactScore: clampScore(r.impactScore) } : {}),
       reason,
       recommendedClarification,
       evidenceVerified,
+      source,
       ...(originalCategory ? { originalCategory } : {}),
     });
   });
@@ -379,6 +418,7 @@ export function validateAndVerifyAnalysis(
     const relatedRequirement = asNonEmptyString(q.relatedRequirement) || "General scope";
     const reason = asNonEmptyString(q.reason) || "Required to clarify project scope and estimation.";
     const rawPrio = asNonEmptyString(q.priority).toLowerCase();
+    const rawType = asNonEmptyString(q.suggestedAnswerType).toLowerCase();
 
     if (!question) return;
 
@@ -389,6 +429,10 @@ export function validateAndVerifyAnalysis(
     const priority: QuestionPriority = VALID_RISK.has(rawPrio)
       ? (rawPrio as QuestionPriority)
       : "medium";
+    const suggestedAnswerType: SuggestedAnswerType = VALID_ANSWER_TYPES.has(rawType)
+      ? (rawType as SuggestedAnswerType)
+      : "text";
+    const answerOptions = asStringArray(q.answerOptions);
 
     clientQuestions.push({
       id: asNonEmptyString(q.id) || `q-${index + 1}`,
@@ -396,6 +440,8 @@ export function validateAndVerifyAnalysis(
       relatedRequirement,
       reason,
       priority,
+      suggestedAnswerType,
+      ...(answerOptions.length > 0 ? { answerOptions } : {}),
       answer: typeof q.answer === "string" ? q.answer : "",
       isCustom: Boolean(q.isCustom),
     });
@@ -450,6 +496,8 @@ export function validateAndVerifyAnalysis(
         explanation: asNonEmptyString(rk.explanation) || title,
         impact: asNonEmptyString(rk.impact) || "May delay estimation or implementation.",
         priority: VALID_RISK.has(rawPrio) ? (rawPrio as RiskLevel) : "medium",
+        ...(typeof rk.riskScore === "number" ? { riskScore: clampScore(rk.riskScore) } : {}),
+        ...(typeof rk.impactScore === "number" ? { impactScore: clampScore(rk.impactScore) } : {}),
         suggestedResolution:
           asNonEmptyString(rk.suggestedResolution) || "Clarify with client prior to build.",
       };
@@ -547,7 +595,8 @@ export function validateAndVerifyAnalysis(
     objective: singleObjective || objectives[0] || summary,
     objectives,
     confirmedRequirements: confirmedReqs.map(
-      (r) => `${r.name}: ${r.description} (Evidence: "${r.evidence}")`
+      (r) =>
+        `${r.name}: ${r.description} (${r.source === "client-answer" ? r.evidence : `Evidence: "${r.evidence}"`})`
     ),
     unclearRequirements: unclearReqs.map((r) => `${r.name} — ${r.reason}`),
     missingRequirements: missingReqs.map((r) => `${r.name} — ${r.reason}`),
@@ -562,7 +611,7 @@ export function validateAndVerifyAnalysis(
       asStringArray(rawBrief.nonFunctionalRequirements).length > 0
         ? asStringArray(rawBrief.nonFunctionalRequirements)
         : [
-            "[Proposed] Responsive design, fast page load benchmarks, and WCAG AA accessibility pending client confirmation.",
+            "[System Suggestion] Responsive design, fast page load benchmarks, and WCAG AA accessibility pending client confirmation.",
           ],
     expectedDeliverables:
       deliverables.length > 0
@@ -572,7 +621,7 @@ export function validateAndVerifyAnalysis(
       asStringArray(rawBrief.technicalConsiderations).length > 0
         ? asStringArray(rawBrief.technicalConsiderations)
         : [
-            "[Suggestion] Finalize architecture, hosting, and integration stack once missing specs and budget are confirmed.",
+            "[System Suggestion] Finalize architecture, hosting, and integration stack once missing specs and budget are confirmed.",
           ],
     clientQuestions: clientQuestions.map(
       (q) => `[${q.priority.toUpperCase()}] ${q.question}`
@@ -597,11 +646,15 @@ export function validateAndVerifyAnalysis(
     success: true,
     id: asNonEmptyString(obj.id) || `analysis-${Date.now()}`,
     projectTitle,
+    ...(typeof obj.projectType === "string" ? { projectType: obj.projectType } : {}),
     summary,
     originalInput,
-    mode: "live-ai",
+    mode: "briefready-engine",
     ...(notice ? { notice } : {}),
     analyzedAt: asNonEmptyString(obj.analyzedAt) || new Date().toISOString(),
+    ...(typeof obj.appliedAnswersCount === "number"
+      ? { appliedAnswersCount: obj.appliedAnswersCount }
+      : {}),
     requirements,
     healthScore,
     risks,
@@ -611,7 +664,7 @@ export function validateAndVerifyAnalysis(
     deliverables,
     finalBrief,
     validationReport: {
-      valid: errors.length === 0,
+      valid: errors.length === 0 && downgradedCount === 0,
       verifiedEvidenceCount,
       downgradedCount,
       warnings,

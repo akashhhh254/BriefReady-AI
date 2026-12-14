@@ -80,8 +80,8 @@ export function ExportCenterPage() {
     },
     {
       section: "12–13",
-      title: "Risks, Impact & AI Recommendations",
-      desc: `${analysis.risks.length} risk items with mitigation steps alongside ${analysis.recommendations.length} prioritized AI recommendations.`,
+      title: "Risks, Impact & System Recommendations",
+      desc: `${analysis.risks.length} risk items with mitigation steps alongside ${analysis.recommendations.length} prioritized system recommendations.`,
     },
     {
       section: "14",
